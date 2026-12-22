@@ -572,7 +572,8 @@ def main() -> None:
     _save_manifest(m)
     _log(f"All done. Failed steps: {failed or 'none'}. Manifest: {MANIFEST}")
     if not args.no_figures:
-        _run([PYTHON_BIN, "-m", "analysis.paper_figures"])
+        # the manuscript's figures and generated tables come from the December (round-3) sweeps when present
+        _run([PYTHON_BIN, "-m", "analysis.paper_figures"] + (["--round3"] if "concurrency_v3" in m else []))
         _run([PYTHON_BIN, "-m", "analysis.signature_schemes"])
         if any(s in steps for s in (22, 23, 24, 25, 26)):
             _run([PYTHON_BIN, "-m", "analysis.revision3"])

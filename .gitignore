@@ -25,3 +25,23 @@ work/
 # Option A1/B) -- multi-GB GGUF/HF files, never belong in git.
 models/
 
+
+# Local-only material: course documents, third-party papers, and review correspondence
+Documents/
+paper/revision/
+paper/overleaf_upload.zip
+
+# Build outputs of paper/ieee_access/build.py and local template copies
+paper/ieee_access/*.pdf
+paper/ieee_access/*.aux
+paper/ieee_access/*.docx
+paper/ieee_access/*.zip
+paper/ieee_access/template/
+paper/ieee_access/results_cd_short.tex
+
+# PNG copies of the generated figures (the PDFs are tracked)
+paper/generated/figures/*.png
+
+# Pre-run backups written by bench.paper_runs, and run logs
+results/archive/
+results/*.log

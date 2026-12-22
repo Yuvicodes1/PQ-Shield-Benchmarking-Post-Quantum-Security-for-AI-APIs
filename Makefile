@@ -1,4 +1,4 @@
-.PHONY: setup test train sweep smoke-sweep analyze figures docker-build docker-run clean
+.PHONY: setup test train sweep smoke-sweep analyze figures paper-figures paper webapp docker-build docker-run clean
 
 setup:
 	python3 -m venv .venv
@@ -37,6 +37,17 @@ figures:
 	.venv/bin/python -m analysis.figures
 	.venv/bin/python -m analysis.plot_metrics
 
+# The revised manuscript's figures, generated tables and key numbers, from the runs named in
+# results/paper_runs.json (raw rows: the ieee-access-r1 release archive). Output: paper/generated/
+paper-figures:
+	.venv/bin/python -m analysis.paper_figures --round3
+	.venv/bin/python -m analysis.revision3
+	.venv/bin/python -m analysis.signature_schemes
+
+# Compile paper/ieee_access/pq_shield_access.tex and write the Overleaf zip (needs tectonic)
+paper:
+	.venv/bin/python paper/ieee_access/build.py
+
 webapp:
 	bash scripts/run_webapp.sh
 
@@ -46,5 +57,7 @@ docker-build:
 docker-run:
 	docker run --rm -p 8000:8000 pq-shield
 
+# Caches and quick-look plots only; never results/ (results/paper_runs.json maps the paper to its runs)
 clean:
-	rm -rf results/raw/*.csv results/*.json outputs/*.png .pytest_cache __pycache__
+	rm -rf outputs/*.png .pytest_cache
+	find . -name __pycache__ -type d -prune -not -path "./.venv/*" -exec rm -rf {} +

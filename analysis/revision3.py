@@ -7,7 +7,7 @@ campaign with explicit trial and benign-stream totals.
     python -m analysis.revision3                       # run ids from results/paper_runs.json
     python -m analysis.revision3 --output-dir /tmp/x --results-dir results
 
-Writes tables/tab_r3_*.tex and r3_numbers.md under --output-dir.
+Writes tables/tab_r3_*.tex and r3_numbers.md under --output-dir (default paper/generated).
 """
 
 from __future__ import annotations
@@ -251,7 +251,7 @@ def campaign_totals(out: Out, path: str, tag: str) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--results-dir", default="results")
-    ap.add_argument("--output-dir", default="paper")
+    ap.add_argument("--output-dir", default=os.path.join("paper", "generated"))
     ap.add_argument("--manifest", default=None)
     args = ap.parse_args()
     m = json.load(open(args.manifest or os.path.join(args.results_dir, "paper_runs.json")))

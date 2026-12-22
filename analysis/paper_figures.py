@@ -1,6 +1,7 @@
-"""Publication figures, LaTeX tables, and a key-numbers sheet for the journal
-paper -- every number quoted in the text should come from paper/key_numbers.md
-so the prose, the tables, and the figures can never drift apart.
+"""Publication figures, LaTeX tables, and a key-numbers sheet for the paper --
+every number quoted in the text should come from key_numbers.md (written next
+to the figures, by default in paper/generated/) so the prose, the tables, and
+the figures can never drift apart.
 
 Unlike analysis/figures.py (a quick look at whatever is on disk), this script
 is strict about provenance:
@@ -21,8 +22,12 @@ PNG (for Word / slides). Config identity is carried by color AND hatch/marker,
 so every figure survives grayscale printing.
 
 Usage:
-    python -m analysis.paper_figures                                  # provisional
-    python -m analysis.paper_figures --concurrency-run-id 2026XXXXTXXXXXX
+    python -m analysis.paper_figures --round3    # the revised manuscript: December 2026 sweeps
+    python -m analysis.paper_figures             # the October 2026 sweeps (submitted version)
+
+Run identifiers come from results/paper_runs.json; --concurrency-run-id and the
+other *-run-id options override them. Output goes to paper/generated/ unless
+--output-dir says otherwise.
 """
 
 from __future__ import annotations
@@ -110,8 +115,9 @@ class Out:
         if provisional:
             fig.text(0.5, 0.5, "PROVISIONAL", fontsize=30, color="#d0d0d0", alpha=0.45,
                      ha="center", va="center", rotation=20, zorder=0)
-        for ext in ("pdf", "png"):
-            fig.savefig(os.path.join(self.fig_dir, f"{name}.{ext}"))
+        for ext in ("pdf", "png"):  # no timestamps, so a rerun on the same data gives identical files
+            meta = {"CreationDate": None} if ext == "pdf" else {"Software": None}
+            fig.savefig(os.path.join(self.fig_dir, f"{name}.{ext}"), metadata=meta)
         plt.close(fig)
         print(f"  figure  {name}.pdf/.png" + ("  [PROVISIONAL]" if provisional else ""))
 
@@ -1868,7 +1874,7 @@ def table_auth_cost(out: Out, results_dir: str, entries: list[dict], warmup: flo
 def main() -> None:
     ap = argparse.ArgumentParser(description="PQ-Shield paper figures / tables / key numbers")
     ap.add_argument("--results-dir", default="results")
-    ap.add_argument("--output-dir", default="paper")
+    ap.add_argument("--output-dir", default=os.path.join("paper", "generated"))
     ap.add_argument("--concurrency-run-id", action="append", default=None)
     ap.add_argument("--streaming-run-id", default=DEFAULT_STREAMING_RUN)
     ap.add_argument("--decomposition-concurrency", type=int, default=10)
@@ -1997,7 +2003,8 @@ def main() -> None:
         out.notes.append("No network-emulation sweep given (--network-run-id); all latency is over loopback.")
 
     if not args.round3:  # the journal's environment table covers both campaigns and is edited by hand
-        table_environment(out, os.path.join(args.output_dir, "environment.json"))
+        table_environment(out, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "paper",
+                                             "environment.json"))
     out.write_numbers({
         "Concurrency sweep": conc_label + ("  **(PROVISIONAL)**" if provisional else ""),
         "Streaming sweep": f"{args.streaming_run_id} ({sdf['backend'].iloc[0] if 'backend' in sdf else 'backend not recorded'}; "

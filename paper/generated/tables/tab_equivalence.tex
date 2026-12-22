@@ -1,0 +1,27 @@
+\begin{table}[t]
+\centering
+\caption{Equivalence of ML-KEM-based key establishment to the X25519 baseline (Classical-ECDHE): median end-to-end difference with its 90\% two-stage bootstrap CI, as a percentage of the Classical-ECDHE median. ``Equiv.'': the CI lies within $\pm$5\% (two one-sided tests at $\alpha=0.05$). A verdict is given only at 10 connections. At 100 connections the protected configurations are bimodal, and at 1,000 client--server contention on the shared host dominates (the protected configurations are faster than the no-crypto Control-2RT), so differences there are shown for completeness and are not interpreted as equivalence or difference.}
+\label{tab:equivalence}
+\setlength{\tabcolsep}{3pt}
+\footnotesize
+\begin{tabular}{@{}rlrrl@{}}
+\toprule
+Conc. & Configuration & $\Delta$ (\%) [90\% CI] & $m^{*}$ (\%) & Equiv. \\
+\midrule
+10 & Hybrid & -2.84 [-4.35, -1.02] & 4.35 & yes \\
+ & Hybrid-KEX & +0.22 [-1.10, +1.67] & 1.67 & yes \\
+ & Full PQC & -1.95 [-3.56, -0.09] & 3.56 & yes \\
+ & Hybrid-KEX-PQ & +0.59 [-1.35, +2.14] & 2.14 & yes \\
+\addlinespace
+100 & Hybrid & +19.36 [-19.62, +36.90] & 36.90 & n/i \\
+ & Hybrid-KEX & +20.84 [-19.89, +39.86] & 39.86 & n/i \\
+ & Full PQC & -0.45 [-31.51, +38.81] & 38.81 & n/i \\
+ & Hybrid-KEX-PQ & +43.99 [+5.27, +52.68] & 52.68 & n/i \\
+\addlinespace
+1,000 & Hybrid & +1.41 [-0.37, +2.40] & 2.40 & n/i \\
+ & Hybrid-KEX & +1.46 [-0.46, +2.98] & 2.98 & n/i \\
+ & Full PQC & -0.06 [-2.21, +2.13] & 2.21 & n/i \\
+ & Hybrid-KEX-PQ & +1.27 [-0.53, +3.19] & 3.19 & n/i \\
+\bottomrule
+\end{tabular}
+\end{table}

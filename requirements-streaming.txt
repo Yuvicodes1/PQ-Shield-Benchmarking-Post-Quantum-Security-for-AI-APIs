@@ -15,7 +15,7 @@
 # --- llama.cpp backend (model/streaming_backends/llama_cpp_backend.py) ---
 # Compiles a C++ extension on install; on most machines this "just works"
 # with a CPU-only build. See docs/STREAMING.md for GPU-acceleration flags.
-llama-cpp-python==0.3.4
+llama-cpp-python==0.3.35  # the version used for the paper (Table 4)
 
 # --- transformers backend (model/streaming_backends/transformers_backend.py) ---
 # CPU-only torch by default. If you have a CUDA GPU, install a matching

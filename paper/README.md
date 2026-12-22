@@ -1,62 +1,91 @@
 # Paper: Post-Quantum Signature Schedules for Streaming LLM Inference
 
-The manuscript is `pq_shield_journal.tex` (compiled: `pq_shield_journal.pdf`).
-Everything in `figures/` and `tables/`, plus `key_numbers.md`, is generated from
-the experiment results; never edit those by hand.
+IEEE Access manuscript Access-2026-51736, revised December 2026.
 
 ```
 paper/
-  pq_shield_journal.tex / .pdf   the manuscript (IEEEtran; port to ieeeaccess.cls for IEEE Access)
-  figures/                       *.pdf (vector, for LaTeX) + *.png (for slides)
-  tables/                        *.tex, \input by the manuscript
-  diagrams/                      system_overview, transaction_sequence (SVG source + PDF/PNG)
-  key_numbers.md                 every number the text quotes, with provenance
-  environment.json               OS, packages, OpenSSL/liboqs revisions, model hashes, repo commit
-  response_to_reviewers.md       point-by-point responses to the three review rounds
-  CHANGES.md                     what changed in each revision
-  reference_audit.md             how each reference was verified
-  references.bib                 the bibliography in BibTeX form (the .tex embeds it)
-  overleaf_upload.zip            local only: .tex + figures + diagrams + tables for Overleaf
+  ieee_access/
+    pq_shield_access.tex     the manuscript (edited directly)
+    tables/, figures/        the tables and figures it includes (see the map below)
+    diagrams/                system_overview, transaction_sequence (SVG source + PDF)
+    build.py                 compile locally and write the Overleaf zip
+    *.cls, *.sty, t1-*, *.png  IEEE's ACCESS LaTeX template files (unmodified)
+  generated/                 what the analysis scripts write: figures (PDF), tables, key numbers
+  environment.json           host and software, October 2026 campaign (captured by bench.paper_runs)
+  environment_round3.json    host and software, December 2026 campaign
 ```
 
-## Regenerate and compile
+## Build the manuscript
 
 ```bash
-python -m bench.paper_runs          # all experiments (or --steps N,M); records run IDs in results/paper_runs.json
-python -m analysis.paper_figures    # reads results/paper_runs.json -> figures/, tables/, key_numbers.md
-cd paper && tectonic -X compile pq_shield_journal.tex
+python paper/ieee_access/build.py   # -> pq_shield_access.pdf and pq_shield_access_overleaf.zip (needs tectonic)
 ```
 
-`analysis.paper_figures` takes each configuration's most recent run, so a
-corrective re-run supersedes earlier data without pooling. The Key findings page
-of the dashboard (`streamlit run app.py`) computes the same numbers with the same
-code.
+The class needs pdfLaTeX for its fonts; the local build applies a small XeTeX
+shim in a temporary copy, and the Overleaf zip holds the unpatched files
+(upload it to Overleaf and compile with pdfLaTeX). The PDF and the zip are
+build outputs and are not tracked.
 
-## Where each output appears
+## Regenerate the figures and tables
 
-| Section | Figures | Tables |
+With the raw rows from the `ieee-access-r1` release unpacked into `results/`
+(see the main README):
+
+```bash
+python -m analysis.paper_figures --round3   # figures, most tables, key_numbers.md
+python -m analysis.revision3                # tab_r3_*.tex, r3_numbers.md
+python -m analysis.signature_schemes        # tab_sig_schemes.tex
+git status --short paper/generated          # no output: identical to the committed files
+```
+
+All three read the run identifiers in `results/paper_runs.json`. The outputs
+are deterministic, so a rerun on the same data reproduces the committed files
+byte for byte. `key_numbers.md` names the run behind each experiment and lists
+the numbers the text quotes; `r3_numbers.md` does the same for the revision's
+streaming and campaign tables. Without `--round3`, `analysis.paper_figures`
+reproduces the October 2026 campaign of the submitted manuscript instead.
+
+## Where each table and figure comes from
+
+"Copied" means the file in `ieee_access/` is identical to the one in
+`generated/`. "Condensed" means the manuscript table keeps a subset of a
+generated table's rows or columns, or rounds its values, with no other change
+to the data. "Edited caption" means the data are as generated and only the
+caption or number formatting differs.
+
+| Manuscript | File in `ieee_access/` | Source |
 |---|---|---|
-| IV System design | `system_overview`, `transaction_sequence` | configurations (in .tex) |
-| VI-A Streaming strategies | `fig_streaming_strategies` | `tab_streaming` |
-| VI-B Checkpointed hash chains | `fig_checkpoint_frontier` | `tab_checkpoint` |
-| VI-C Signing cost in a stream | — | `tab_timing` |
-| VI-D Stream integrity under attack | `fig_checkpoint_frontier` (b) | `tab_campaign` |
-| VI-E Key substitution, authenticated handshakes | — | `tab_keysub`, `tab_authcost` |
-| VI-F Tampering | — | `tab_threats` |
-| VI-G HNDL exposure | `fig_wire_bytes`, `fig_streaming_hndl` | — |
-| VI-H Key establishment under concurrency | `fig_concurrency_latency`, `fig_latency_decomposition` | `tab_concurrency`, `tab_equivalence`, `tab_failures`, `tab_resources` |
-| VI-I Payload shape | `fig_payload_profiles` | `tab_payload_profiles` |
-| VI-J Network conditions | `fig_network_conditions` | — |
-| VI-K Session reuse | `fig_handshake_amortization` | — |
-| VII Validation | `fig_primitive_throughput` | ACVP (in .tex), `tab_primitives`, `tab_environment` |
-| VIII Decision summary | — | `tab_dominance` |
+| Table 1 Related work | inline | literature |
+| Table 2 Configurations | inline | `crypto/registry.py` |
+| Table 3 Serialization | `tables/tab_serialization.tex` | hand-written from `crypto/streaming.py` |
+| Table 4 Environment | `tables/tab_environment.tex` | hand-written from `environment.json`, `environment_round3.json` |
+| Table 5 Streaming strategies | `tables/tab_streaming.tex` | condensed from `generated/tables/tab_streaming.tex` (October streaming sweep) |
+| Table 6 Release policies, merged terminal record | `tables/tab_release.tex` | condensed from `generated/tables/tab_r3_release.tex` |
+| Table 7 Streaming over emulated paths | `tables/tab_stream_network.tex` | condensed from `generated/tables/tab_r3_network.tex` |
+| Table 8 Chunk size and length | `tables/tab_chunks.tex` | condensed from `generated/tables/tab_r3_chunks.tex` (ratios rounded) |
+| Table 9 Signing cost | `tables/tab_timing.tex` | copied from `generated/tables/tab_timing.tex` |
+| Table 10 Attack campaign | `tables/tab_campaign.tex` | copied from `generated/tables/tab_campaign.tex` |
+| Table 11 Key substitution | `tables/tab_keysub.tex` | copied from `generated/tables/tab_keysub.tex` |
+| Table 12 Handshake authentication cost | `tables/tab_authcost.tex` | copied from `generated/tables/tab_authcost.tex` |
+| Table 13 Tampering | `tables/tab_threats.tex` | copied from `generated/tables/tab_threats.tex` |
+| Table 14 Concurrency | `tables/tab_concurrency.tex` | copied from `generated/tables/tab_concurrency.tex` |
+| Table 15 Equivalence | `tables/tab_equivalence.tex` | copied from `generated/tables/tab_equivalence.tex` |
+| Table 16 Payload shape | `tables/tab_payload_profiles.tex` | copied from `generated/tables/tab_payload_profiles.tex` |
+| Table 17 NIST ACVP results | inline | `results/validation/nist_kat.json` (`python -m validation.nist_kat`) |
+| Table 18 Primitive benchmark | `tables/tab_primitives.tex` | `generated/tables/tab_primitives.tex`, edited caption |
+| Table 19 Decision summary | `tables/tab_dominance.tex` | copied from `generated/tables/tab_dominance.tex` |
+| Table 20 Other signature schemes | `tables/tab_sig_schemes.tex` | `generated/tables/tab_sig_schemes.tex`, edited caption |
+| Table 21 Recommendations | inline | the paper's discussion |
+| Fig. 1 Architecture | `diagrams/system_overview.pdf` | drawn (SVG source alongside) |
+| Fig. 2 One transaction | `diagrams/transaction_sequence.pdf` | drawn (SVG source alongside) |
+| Fig. 3 Streaming strategies | `figures/fig_streaming_strategies.pdf` | copied from `generated/figures/` |
+| Fig. 4 Checkpointed hash chains | `figures/fig_checkpoint_frontier.pdf` | copied from `generated/figures/` |
+| Fig. 5 Wire bytes | `figures/fig_wire_bytes.pdf` | copied from `generated/figures/` |
+| Fig. 6 Streaming HNDL | `figures/fig_streaming_hndl.pdf` | copied from `generated/figures/` |
+| Fig. 7 Concurrency | `figures/fig_concurrency_latency.pdf` | copied from `generated/figures/` |
+| Fig. 8 Network paths | `figures/fig_network_conditions.pdf` | copied from `generated/figures/` |
+| Fig. 9 Session reuse | `figures/fig_handshake_amortization.pdf` | copied from `generated/figures/` |
 
-`results_section.tex` and `text_additions.tex` are drafts from the first revision,
-kept for reference; the manuscript does not include them.
-
-## Still to do before submission
-
-- Replace the four `x@vit.com` author addresses (`TODO(authors)` in the .tex) and
-  confirm the acknowledgment.
-- Port to the IEEE Access template (`ieeeaccess.cls`, IEEE Author Center).
-- Check the IEEE Access article processing charge and any institutional discount.
+`generated/` also holds outputs the manuscript does not include
+(`tab_checkpoint`, `tab_failures`, `tab_resources`, and three figures); their
+numbers are quoted in the text where relevant and listed in `key_numbers.md`.

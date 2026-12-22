@@ -6,7 +6,7 @@ measured cell (Section VI-B), so the byte cost of any schedule under any
 scheme is (number of signatures) x |sigma|. Exposure does not depend on the
 scheme at all -- only on where signatures fall.
 
-    python -m analysis.signature_schemes --output-dir paper
+    python -m analysis.signature_schemes            # writes paper/generated/tables/tab_sig_schemes.tex
 
 Sizes are the standard parameter sets' fixed sizes in bytes (FN-DSA: the
 padded signature format, which has a fixed length). ECDSA P-256 is DER and
@@ -98,7 +98,7 @@ def latex(rs: list[dict]) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--output-dir", default="paper")
+    ap.add_argument("--output-dir", default=os.path.join("paper", "generated"))
     args = ap.parse_args()
     rs = rows()
     os.makedirs(os.path.join(args.output_dir, "tables"), exist_ok=True)
