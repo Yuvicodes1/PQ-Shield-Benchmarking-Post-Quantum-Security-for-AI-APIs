@@ -80,6 +80,35 @@ terminal records bind the stream length, so a truncated stream -- tail
 chunks dropped, with or without the terminal record -- is never reported as
 fully verified: the client requires the terminal record and checks its count.
 
+MERGED TERMINAL RECORD (merge_final=True)
+--------------------------------------
+With a separate terminal record, a stream of n chunks checkpointed every k
+chunks costs floor(n/k) + 1 signatures, and when k divides n the last
+checkpoint and the terminal record sign the same chain state twice. With
+merge_final the server holds each full chunk back until the next token
+exists (one token of lookahead), so it knows which chunk is the last and
+signs that chunk's terminal message instead of a separate record:
+
+  per_chunk   last chunk: sign("CHL" || ctx || index || nonce || ciphertext)
+              (index = n - 1, so the length is bound)
+  hash_chain  last chunk carries sign("FIN" || ctx || n_chunks || h_n)
+
+Cost: ceil(n/k) signatures (n for per-chunk); price: every chunk leaves the
+server one token interval later. An empty stream still gets a standalone
+terminal record.
+
+AEAD-ONLY BASELINE (aead_seq)
+-----------------------------
+No signatures. Each chunk is AES-GCM encrypted with associated data
+"SEQ" || ctx || index (the last chunk "SQL" under merge_final), and the
+stream ends with an AEAD record whose associated data is "SQE" || ctx || n.
+Inside an authenticated session this already gives live sequence integrity
+and truncation detection at zero signature bytes -- the comparison point for
+what application-layer signatures add (transferable, publicly verifiable
+origin that survives the session; a symmetric tag is forgeable by anyone
+holding the session key, including the client and any proxy that terminates
+the channel).
+
 All three strategies reuse the existing ServerCryptoConfig.sign() /
 ClientCryptoConfig.verify() from crypto/base.py -- no new cryptographic
 primitive is introduced, only a different schedule for calling the existing
@@ -134,6 +163,21 @@ def final_chain_message(ctx: bytes, n_chunks: int, chain_hash: bytes) -> bytes:
     return b"FIN" + ctx + _index_bytes(n_chunks) + chain_hash
 
 
+def last_chunk_message(ctx: bytes, index: int, nonce: bytes, ciphertext: bytes) -> bytes:
+    """per_chunk under merge_final: the last chunk's signature doubles as the
+    end record (index = n - 1 binds the length)."""
+    return b"CHL" + ctx + _index_bytes(index) + nonce + ciphertext
+
+
+def seq_aad(ctx: bytes, index: int, last: bool = False) -> bytes:
+    """aead_seq: associated data binding role, session, and position."""
+    return (b"SQL" if last else b"SEQ") + ctx + _index_bytes(index)
+
+
+def seq_end_aad(ctx: bytes, n_chunks: int) -> bytes:
+    return b"SQE" + ctx + _index_bytes(n_chunks)
+
+
 # ---------------------------------------------------------------------------
 # Server side
 # ---------------------------------------------------------------------------
@@ -143,11 +187,16 @@ class StreamSigningStrategy(ABC):
 
     name: str
 
+    # True when the strategy can fold its terminal record into the last
+    # chunk; the server then needs one token of lookahead (api/secure_app.py).
+    merge_final: bool = False
+
     @abstractmethod
-    def add_chunk(self, plaintext: bytes, index: int) -> dict | None:
+    def add_chunk(self, plaintext: bytes, index: int, is_last: bool = False) -> dict | None:
         """Called once per generated chunk, in order, starting at index 0.
         Returns a wire-ready dict to send immediately, or None if this
-        strategy withholds output until finalize()."""
+        strategy withholds output until finalize(). `is_last` is only ever
+        True when merge_final is set and the server knows no chunk follows."""
         raise NotImplementedError
 
     @abstractmethod
@@ -168,7 +217,7 @@ class BufferAndSignStrategy(StreamSigningStrategy):
         self._ctx = stream_context(handshake_id)
         self._buffer = bytearray()
 
-    def add_chunk(self, plaintext: bytes, index: int) -> dict | None:
+    def add_chunk(self, plaintext: bytes, index: int, is_last: bool = False) -> dict | None:
         self._buffer.extend(plaintext)
         return None
 
@@ -190,18 +239,22 @@ class BufferAndSignStrategy(StreamSigningStrategy):
 class PerChunkStrategy(StreamSigningStrategy):
     name = "per_chunk"
 
-    def __init__(self, server_crypto: ServerCryptoConfig, handshake_id: str, session_key: bytes):
+    def __init__(self, server_crypto: ServerCryptoConfig, handshake_id: str, session_key: bytes,
+                 merge_final: bool = False):
         self._server_crypto = server_crypto
         self._handshake_id = handshake_id
         self._session_key = session_key
         self._ctx = stream_context(handshake_id)
+        self.merge_final = merge_final
+        self._final_sent = False
 
-    def add_chunk(self, plaintext: bytes, index: int) -> dict | None:
+    def add_chunk(self, plaintext: bytes, index: int, is_last: bool = False) -> dict | None:
         aead = aead_encrypt(self._session_key, plaintext)
+        last = is_last and self.merge_final
         # binds role, session, and sequence position -- see module docstring
-        signature, meta = self._server_crypto.sign(
-            self._handshake_id, chunk_message(self._ctx, index, aead.nonce, aead.ciphertext))
-        return {
+        msg = (last_chunk_message if last else chunk_message)(self._ctx, index, aead.nonce, aead.ciphertext)
+        signature, meta = self._server_crypto.sign(self._handshake_id, msg)
+        row = {
             "kind": "chunk",
             "index": index,
             "nonce": aead.nonce,
@@ -211,8 +264,14 @@ class PerChunkStrategy(StreamSigningStrategy):
             "sign_cpu_ms": meta.get("sign_cpu_ms", 0.0),
             "signature_bytes": len(signature),
         }
+        if last:
+            row.update(final=True, n_chunks=index + 1)
+            self._final_sent = True
+        return row
 
     def finalize(self, n_chunks: int) -> dict | None:
+        if self._final_sent:
+            return None  # the last chunk already carried the end record
         # Signed end-of-stream record: without it, dropping the tail of the
         # stream leaves every remaining chunk individually valid.
         signature, meta = self._server_crypto.sign(self._handshake_id, end_message(self._ctx, n_chunks))
@@ -235,6 +294,7 @@ class HashChainStrategy(StreamSigningStrategy):
         handshake_id: str,
         session_key: bytes,
         checkpoint_interval: int | None = None,
+        merge_final: bool = False,
     ):
         self._server_crypto = server_crypto
         self._handshake_id = handshake_id
@@ -243,8 +303,10 @@ class HashChainStrategy(StreamSigningStrategy):
         self._checkpoint_interval = checkpoint_interval
         self._running_hash = genesis_hash(handshake_id)
         self._since_checkpoint = 0
+        self.merge_final = merge_final
+        self._final_sent = False
 
-    def add_chunk(self, plaintext: bytes, index: int) -> dict | None:
+    def add_chunk(self, plaintext: bytes, index: int, is_last: bool = False) -> dict | None:
         aead = aead_encrypt(self._session_key, plaintext)
         envelope = aead.nonce + aead.ciphertext
         self._running_hash = hashlib.sha256(self._running_hash + _index_bytes(index) + envelope).digest()
@@ -261,7 +323,15 @@ class HashChainStrategy(StreamSigningStrategy):
             "sign_cpu_ms": 0.0,
             "signature_bytes": 0,
         }
-        if self._checkpoint_interval and self._since_checkpoint >= self._checkpoint_interval:
+        if is_last and self.merge_final:
+            # The last chunk carries the terminal signature (and replaces a
+            # checkpoint that would fall on it): ceil(n/k) signatures in all.
+            signature, meta = self._server_crypto.sign(
+                self._handshake_id, final_chain_message(self._ctx, index + 1, self._running_hash))
+            row.update(signature=signature, sign_ms=meta["sign_ms"], sign_cpu_ms=meta.get("sign_cpu_ms", 0.0),
+                       signature_bytes=len(signature), final=True, n_chunks=index + 1)
+            self._final_sent = True
+        elif self._checkpoint_interval and self._since_checkpoint >= self._checkpoint_interval:
             signature, meta = self._server_crypto.sign(
                 self._handshake_id, checkpoint_message(self._ctx, index, self._running_hash))
             row["signature"] = signature
@@ -272,6 +342,8 @@ class HashChainStrategy(StreamSigningStrategy):
         return row
 
     def finalize(self, n_chunks: int) -> dict | None:
+        if self._final_sent:
+            return None
         # Always sign the final chain hash and length, regardless of the
         # checkpoint schedule, so the stream is verifiable end-to-end and a
         # truncated stream cannot reuse an earlier checkpoint as its ending.
@@ -288,10 +360,46 @@ class HashChainStrategy(StreamSigningStrategy):
         }
 
 
+class AeadSeqStrategy(StreamSigningStrategy):
+    """Authenticated-channel baseline: no signatures. AES-GCM associated data
+    binds role, session, and position; an AEAD end record binds the length.
+    Live integrity equals per-chunk signing inside one authenticated session,
+    but the tags are symmetric: anyone holding the session key (the client,
+    a channel-terminating proxy) can forge records, and nothing is verifiable
+    after the session key is gone."""
+
+    name = "aead_seq"
+
+    def __init__(self, server_crypto: ServerCryptoConfig, handshake_id: str, session_key: bytes,
+                 merge_final: bool = False):
+        self._session_key = session_key
+        self._ctx = stream_context(handshake_id)
+        self.merge_final = merge_final
+        self._final_sent = False
+
+    def add_chunk(self, plaintext: bytes, index: int, is_last: bool = False) -> dict | None:
+        last = is_last and self.merge_final
+        aead = aead_encrypt(self._session_key, plaintext, seq_aad(self._ctx, index, last))
+        row = {"kind": "chunk", "index": index, "nonce": aead.nonce, "ciphertext": aead.ciphertext,
+               "signature": None, "sign_ms": 0.0, "sign_cpu_ms": 0.0, "signature_bytes": 0}
+        if last:
+            row.update(final=True, n_chunks=index + 1)
+            self._final_sent = True
+        return row
+
+    def finalize(self, n_chunks: int) -> dict | None:
+        if self._final_sent:
+            return None
+        aead = aead_encrypt(self._session_key, b"", seq_end_aad(self._ctx, n_chunks))
+        return {"kind": "final_aead", "n_chunks": n_chunks, "nonce": aead.nonce, "ciphertext": aead.ciphertext,
+                "sign_ms": 0.0, "sign_cpu_ms": 0.0, "signature_bytes": 0}
+
+
 SERVER_STRATEGIES = {
     "buffer_and_sign": BufferAndSignStrategy,
     "per_chunk": PerChunkStrategy,
     "hash_chain": HashChainStrategy,
+    "aead_seq": AeadSeqStrategy,
 }
 STRATEGY_NAMES = list(SERVER_STRATEGIES.keys())
 
@@ -353,7 +461,10 @@ def verify_buffer_and_sign_final(final_chunk: dict, session_key: bytes, sig_publ
 
 def verify_per_chunk(chunk: dict, expected_index: int, session_key: bytes, sig_public_key: bytes,
                       client_crypto: ClientCryptoConfig, handshake_id: str) -> dict:
-    msg = chunk_message(stream_context(handshake_id), chunk["index"], chunk["nonce"], chunk["ciphertext"])
+    """With merge_final, a chunk flagged `final` is verified under the CHL
+    label, so an attacker cannot mark an ordinary chunk as the last one."""
+    builder = last_chunk_message if chunk.get("final") else chunk_message
+    msg = builder(stream_context(handshake_id), chunk["index"], chunk["nonce"], chunk["ciphertext"])
     valid, meta = client_crypto.verify(msg, chunk["signature"], sig_public_key)
     result = {
         "index": chunk["index"],
@@ -398,10 +509,25 @@ def verify_hash_chain_chunk(chunk: dict, chain_state: HashChainClientState, sess
         "checkpoint": False,
         "checkpoint_valid": None,
         "checkpoint_missing": False,
+        "final": bool(chunk.get("final")),
+        "final_valid": None,
         "verify_ms": 0.0,
         "verify_cpu_ms": 0.0,
     }
     k = chain_state.checkpoint_interval
+    if chunk.get("final"):
+        # merge_final: this chunk's signature is the terminal FIN record over
+        # the client's own chain state and count (it replaces any checkpoint
+        # that would fall here).
+        ok_count = chunk.get("n_chunks") == chain_state.n_absorbed
+        valid = False
+        if chunk.get("signature") and sig_public_key is not None and client_crypto is not None:
+            msg = final_chain_message(chain_state.ctx, chain_state.n_absorbed, expected_hash)
+            valid, meta = client_crypto.verify(msg, chunk["signature"], sig_public_key)
+            result.update(verify_ms=meta["verify_ms"], verify_cpu_ms=meta.get("verify_cpu_ms", 0.0))
+        result["final_valid"] = bool(valid and ok_count)
+        _decrypt_into(result, session_key, chunk["nonce"], chunk["ciphertext"])
+        return result
     if k and chain_state.n_absorbed % k == 0 and not chunk.get("signature"):
         result["checkpoint_missing"] = True
     if chunk.get("signature") and sig_public_key is not None and client_crypto is not None:
@@ -429,3 +555,29 @@ def verify_hash_chain_final(final_chunk: dict, chain_state: HashChainClientState
         "verify_cpu_ms": meta.get("verify_cpu_ms", 0.0),
         "stream_fully_verified": chain_matches and count_ok and valid,
     }
+
+
+def verify_aead_seq_chunk(chunk: dict, expected_index: int, session_key: bytes, handshake_id: str) -> dict:
+    """aead_seq: the tag check binds role, session, and position; the client
+    supplies the position it expects, so reordering fails the tag."""
+    last = bool(chunk.get("final"))
+    result = {"index": chunk["index"], "in_order": chunk["index"] == expected_index,
+              "aead_ok": False, "plaintext": None, "final": last, "verify_ms": 0.0}
+    try:
+        result["plaintext"] = aead_decrypt(session_key, chunk["nonce"], chunk["ciphertext"],
+                                           seq_aad(stream_context(handshake_id), expected_index, last))
+        result["aead_ok"] = True
+    except AEADError:
+        pass
+    return result
+
+
+def verify_aead_seq_final(final_record: dict, n_received: int, session_key: bytes, handshake_id: str) -> dict:
+    ok = False
+    try:
+        aead_decrypt(session_key, final_record["nonce"], final_record["ciphertext"],
+                     seq_end_aad(stream_context(handshake_id), n_received))
+        ok = final_record["n_chunks"] == n_received
+    except AEADError:
+        pass
+    return {"stream_fully_verified": ok, "verify_ms": 0.0}

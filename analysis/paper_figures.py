@@ -524,8 +524,8 @@ def table_equivalence(out: Out, cmp: pd.DataFrame) -> None:
              fr"(the protected configurations are faster than the no-crypto Control-2RT), so differences there are shown "
              fr"for completeness and are not interpreted as equivalence or difference.}}",
              r"\label{tab:equivalence}", r"\setlength{\tabcolsep}{3pt}", r"\footnotesize",
-             r"\begin{tabular}{@{}rlrl@{}}", r"\toprule",
-             r"Conc. & Configuration & $\Delta$ (\%) [90\% CI] & Equiv. \\", r"\midrule"]
+             r"\begin{tabular}{@{}rlrrl@{}}", r"\toprule",
+             r"Conc. & Configuration & $\Delta$ (\%) [90\% CI] & $m^{*}$ (\%) & Equiv. \\", r"\midrule"]
     # "n/i" = not interpreted (see caption)
     verdict_level = int(eq["concurrency"].min())  # the only level not dominated by single-host contention
     for conc in sorted(eq["concurrency"].unique()):
@@ -534,11 +534,16 @@ def table_equivalence(out: Out, cmp: pd.DataFrame) -> None:
             lo, hi = 100 * r["ci90_lo"] / r["ref_median"], 100 * r["ci90_hi"] / r["ref_median"]
             ok_ = -EQUIV_MARGIN_PCT < lo and hi < EQUIV_MARGIN_PCT
             verdict = ("yes" if ok_ else "no") if conc == verdict_level else "n/i"
+            # m*: the smallest symmetric margin at which the CI would be inside it,
+            # so a reader can apply any margin they prefer (reported to 2 dp
+            # because a bound near the margin must not be decided by rounding).
+            m_star = max(abs(lo), abs(hi))
             lines.append(f"{f'{conc:,}' if first else ''} & {LABEL[r['config']]} & "
-                         f"{r['diff_pct']:+.1f} [{lo:+.1f}, {hi:+.1f}] & {verdict} \\\\")
+                         f"{r['diff_pct']:+.2f} [{lo:+.2f}, {hi:+.2f}] & {m_star:.2f} & {verdict} \\\\")
             out.num("Equivalence vs Classical-ECDHE (90% CI, +/-5% margin)",
                     f"{LABEL[r['config']]} @ {conc:,}",
-                    f"{r['diff_pct']:+.1f}% [{lo:+.1f}, {hi:+.1f}] -> {'equivalent' if ok_ else 'not shown equivalent'}")
+                    f"{r['diff_pct']:+.3f}% [{lo:+.3f}, {hi:+.3f}], smallest margin {m_star:.3f}% -> "
+                    f"{'equivalent' if ok_ else 'not shown equivalent'}")
             first = False
         lines.append(r"\addlinespace")
     lines[-1] = r"\bottomrule"
@@ -1165,51 +1170,81 @@ def table_resources(out: Out, results_dir: str, run_ids: list[str], provisional:
 
 def fig_checkpoint_frontier(out: Out, df: pd.DataFrame, run_id: str, attacks: list[dict]) -> None:
     """Bytes vs. exposure for checkpointed hash-chain signing. k = signature
-    every k chunks; k = infinity is plain hash-chain, k = 1 signs every chunk."""
+    every k chunks; k = infinity is plain hash-chain, k = 1 signs every chunk.
+
+    With the December data (column exposure_display_chunks), exposure is the
+    display-on-decrypt exposure (0 at k = 1, k - 1 chunks otherwise) and the
+    merged-terminal-record schedules are drawn as open markers."""
     hc = df[df["strategy"] == "hash_chain"].copy()
     if hc.empty or "checkpoint_interval" not in hc:
         return
     hc["k"] = hc["checkpoint_interval"].fillna(0).astype(int)  # 0 = terminal signature only
+    v3 = "exposure_display_chunks" in hc and hc["exposure_display_chunks"].notna().any()
+    exp_col = "exposure_display_chunks" if v3 else "max_unverified_chunks"
+    hc["merged"] = hc["merge_final"].fillna(False).astype(bool) if "merge_final" in hc else False
     chunk = int(hc["chunk_size_tokens"].mode()[0])
     present = [c for c in PROTECTED if c in set(hc["config"])]
     fig, (ax, axd) = plt.subplots(1, 2, figsize=(DBL_W, 2.35), gridspec_kw={"width_ratios": [1.25, 1]})
     for cfg in present:
-        g = hc[hc["config"] == cfg].groupby("k").agg(
-            sig=("total_signature_bytes", "median"), exp=("max_unverified_chunks", "median"),
-            n=("n_chunks", "median"), nsig=("n_signatures", "median"), lag=("max_verification_lag_ms", "median"))
-        order = sorted(g.index, key=lambda k: (k == 0, k))  # 1, 2, ..., then 0 (= infinity) last
-        g = g.loc[order]
-        ax.plot(g["exp"] * chunk, g["sig"], color=CONFIG_COLORS[cfg], marker=MARKER[cfg], ls=LINESTYLE[cfg],
-                label=f"{LABEL[cfg]} (measured)", zorder=3)
-        # analytic model: ceil(n/k) checkpoint signatures + 1 terminal signature, |sigma| from the k=inf row
-        sig_size = g.loc[0, "sig"] if 0 in g.index else np.nan
-        n = g["n"].median()
-        ks = [k for k in order if k > 0]
-        model_bytes = [(np.floor(n / k) + 1) * sig_size for k in ks] + ([sig_size] if 0 in g.index else [])
-        model_exp = [k * chunk for k in ks] + ([n * chunk] if 0 in g.index else [])
-        ax.plot(model_exp, model_bytes, color=CONFIG_COLORS[cfg], lw=0.8, ls=":", zorder=2)
-        for k, row in g.iterrows():
-            ax.annotate("k=∞" if k == 0 else f"k={k}", (row["exp"] * chunk, row["sig"]), xytext=(3, 2),
-                        textcoords="offset points", fontsize=5.5, color=INK_2)
-            out.num(f"Checkpoint frontier (run {run_id}, chunk {chunk} tokens)",
-                    f"{LABEL[cfg]} k={'inf' if k == 0 else k}",
-                    f"{row['sig']:,.0f} B signatures ({row['nsig']:.0f} sigs), max exposure "
-                    f"{row['exp'] * chunk:.0f} tokens, max verification lag {row['lag']:,.0f} ms")
-    ax.set_xscale("log")
+        for merged in (False, True):
+            sub = hc[(hc["config"] == cfg) & (hc["merged"] == merged)]
+            if sub.empty:
+                continue
+            g = sub.groupby("k").agg(
+                sig=("total_signature_bytes", "median"), exp=(exp_col, "median"),
+                n=("n_chunks", "median"), nsig=("n_signatures", "median"), lag=("max_verification_lag_ms", "median"))
+            order = sorted(g.index, key=lambda k: (k == 0, k))  # 1, 2, ..., then 0 (= infinity) last
+            g = g.loc[order]
+            x = g["exp"] * chunk
+            if merged:
+                ax.plot(x, g["sig"], color=CONFIG_COLORS[cfg], marker=MARKER[cfg], ls="none", mfc="white",
+                        ms=4, zorder=4)
+            else:
+                ax.plot(x, g["sig"], color=CONFIG_COLORS[cfg], marker=MARKER[cfg], ls=LINESTYLE[cfg],
+                        label=f"{LABEL[cfg]} (measured)", zorder=3)
+                # analytic model: floor(n/k) checkpoints + 1 terminal signature, |sigma| from the k=inf row;
+                # display exposure k-1 chunks (n at k = infinity)
+                sig_size = g.loc[0, "sig"] if 0 in g.index else np.nan
+                n = g["n"].median()
+                ks = [k for k in order if k > 0]
+                model_bytes = [(np.floor(n / k) + 1) * sig_size for k in ks] + ([sig_size] if 0 in g.index else [])
+                model_exp = [((k - 1) if v3 else k) * chunk for k in ks] + ([n * chunk] if 0 in g.index else [])
+                ax.plot(model_exp, model_bytes, color=CONFIG_COLORS[cfg], lw=0.8, ls=":", zorder=2)
+                if cfg == present[-1]:
+                    for k, row in g.iterrows():
+                        ax.annotate("k=∞" if k == 0 else f"k={k}", (row["exp"] * chunk, row["sig"]), xytext=(3, 3),
+                                    textcoords="offset points", fontsize=5.5, color=INK_2)
+            for k, row in g.iterrows():
+                out.num(f"Checkpoint frontier (run {run_id}, chunk {chunk} tokens)",
+                        f"{LABEL[cfg]} k={'inf' if k == 0 else k}{' merged' if merged else ''}",
+                        f"{row['sig']:,.0f} B signatures ({row['nsig']:.0f} sigs), exposure "
+                        f"{row['exp'] * chunk:.0f} tokens, max verification lag {row['lag']:,.0f} ms")
+    if v3:
+        ax.set_xscale("symlog", linthresh=5, linscale=0.4)
+        ax.set_xticks([0, 5, 20, 45, 95, 200])
+        ax.set_xlim(-0.8, 320)
+    else:
+        ax.set_xscale("log")
     ax.set_yscale("log")
     _log_axis(ax, "y")
     ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
-    ax.set_xlabel("Max tokens shown before verification (exposure)")
+    ax.xaxis.set_minor_formatter(NullFormatter())
+    ax.set_xlabel("Tokens shown before verification (display-on-decrypt)" if v3
+                  else "Max tokens shown before verification (exposure)")
     ax.set_ylabel("Signature bytes per response")
     ax.plot([], [], color=INK_2, lw=0.8, ls=":", label="Analytic model")
+    if hc["merged"].any():
+        ax.plot([], [], color=INK_2, marker="o", mfc="white", ls="none", ms=4, label="Merged terminal record")
     ax.set_title("(a) Signature bytes vs. exposure", loc="left")
-    ax.legend(fontsize=6, loc="lower left")
+    ax.legend(fontsize=5.5, loc="lower left")
 
     camp = pd.DataFrame(attacks)
     if not camp.empty and "unverified_at_detection_mean" in camp:
         # Detection depends on where checkpoints fall, not on the signature
         # scheme, so pool configurations: one line per attack.
         camp = camp[camp["strategy"] == "hash_chain"].copy()
+        if "merge_final" in camp:  # separate terminal record only; merged cells are in the campaign table
+            camp = camp[~camp["merge_final"].fillna(False).astype(bool)]
         camp["k"] = camp["checkpoint_interval"].fillna(0).astype(int)
         n_chunks = camp["n_chunks_mean"].median()
         inf_x = 2 * camp.loc[camp["k"] > 0, "k"].max()  # where k = infinity is drawn
@@ -1354,7 +1389,11 @@ def table_environment(out: Out, env_path: str) -> None:
 
 # --------------------------------------------------------------------------- second review round
 
-CLIENT_TIMEOUT_MS = 30_000  # bench.runner's httpx timeout; no failed request can have been faster to fail than this
+# bench.runner's httpx timeout. It applies to each HTTP request, while total_ms
+# spans two requests (handshake + protected request), so successful
+# transactions can exceed it; the sensitivity analysis therefore does NOT
+# impute failures at this value (see table_failures).
+CLIENT_TIMEOUT_MS = 30_000
 
 
 def _err_kind(e) -> str:
@@ -1386,7 +1425,11 @@ def table_failures(out: Out, df: pd.DataFrame, cmp: pd.DataFrame) -> None:
         return
     imp = df[df["concurrency"].isin(levels)].copy()
     e = imp["error"].notna() & (imp["error"] != "")
-    imp.loc[e, "total_ms"] = CLIENT_TIMEOUT_MS
+    # Worst-rank imputation: every failed request counts as slower than every
+    # successful one at its concurrency level. Medians and the bootstrap are
+    # rank-based, so any value above the slowest success gives the same result.
+    worst = imp[~e].groupby("concurrency")["total_ms"].max()
+    imp.loc[e, "total_ms"] = imp.loc[e, "concurrency"].map(worst) + 1.0
     imp.loc[e, "error"] = np.nan
     present = set(imp["config"])
     pairs = [(c, "classical_ecdhe") for c in PROTECTED if c in present and c != "classical_ecdhe"]
@@ -1406,8 +1449,8 @@ def table_failures(out: Out, df: pd.DataFrame, cmp: pd.DataFrame) -> None:
     lines = [r"\begin{table*}[t]", r"\centering",
              r"\caption{Failed requests and their effect on the comparisons. All failures were connection resets "
              r"(httpx \texttt{ReadError}): no timeouts and no HTTP errors. ``At handshake'': the first request of the "
-             r"transaction failed. Sensitivity: every failed request re-counted at the 30\,s client timeout (slower than "
-             r"any successful request) and the statistics recomputed. $\Delta$: difference in medians versus "
+             r"transaction failed. Sensitivity: every failed request counted as slower than every successful request at "
+             r"its level (worst rank) and the statistics recomputed. $\Delta$: difference in medians versus "
              r"Classical-ECDHE, \% of its median, with 95\% CI. These levels are dominated by single-host contention, "
              r"so the table tests only whether excluding failures changes the comparisons; it draws no equivalence "
              r"verdicts.}",
@@ -1416,8 +1459,8 @@ def table_failures(out: Out, df: pd.DataFrame, cmp: pd.DataFrame) -> None:
              r" & & & \multicolumn{2}{c}{Failed at} & \multicolumn{2}{c}{Median (s)} & "
              r"\multicolumn{2}{c}{$\Delta$ vs.\ Classical-ECDHE (\%)} \\",
              r"\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}",
-             r"Conc. & Configuration & Failed & handshake & request & succ.\ only & fail.\ at 30\,s & "
-             r"successful only & failures at 30\,s \\",
+             r"Conc. & Configuration & Failed & handshake & request & succ.\ only & fail.\ worst & "
+             r"successful only & failures worst \\",
              r"\midrule"]
     for conc in levels:
         first = True
@@ -1438,7 +1481,7 @@ def table_failures(out: Out, df: pd.DataFrame, cmp: pd.DataFrame) -> None:
                          f"{'ref.' if cfg == 'classical_ecdhe' else pct(q1)} \\\\")
             out.num(f"Failures at {conc:,} connections (stage, cause, sensitivity)", LABEL[cfg],
                     f"{len(ge)}/{len(g)} failed ({len(ge) / len(g):.2%}); at handshake {n_hs}, at request "
-                    f"{len(ge) - n_hs}; causes {kinds}; median {m0:,.0f} -> {m1:,.0f} ms with failures at 30 s"
+                    f"{len(ge) - n_hs}; causes {kinds}; median {m0:,.0f} -> {m1:,.0f} ms with failures at worst rank"
                     + (f"; vs ECDHE {q0['diff_pct']:+.1f}% -> {q1['diff_pct']:+.1f}%" if q0 is not None and q1 is not None else ""))
             first = False
         lines.append(r"\addlinespace")
@@ -1639,14 +1682,31 @@ CAMPAIGN_ATTACKS = [("drop", "Drop one chunk"), ("reorder", "Reorder two chunks"
                     ("drop_after_ckpt", "Drop chunk after checkpoint"), ("reorder_across", "Reorder across checkpoint")]
 
 
-def table_attack_campaign(out: Out, results_dir: str) -> None:
-    path = os.path.join(results_dir, "streaming", "mitm", "campaign.json")
+CAMPAIGN_CELLS_V3 = [("per_chunk", None, False, "Per-chunk"), ("per_chunk", None, True, "Per-chunk (m)"),
+                     ("aead_seq", None, False, "AEAD-only"), ("hash_chain", None, False, "$k{=}\\infty$"),
+                     ("hash_chain", None, True, "$k{=}\\infty$ (m)"), ("hash_chain", 10, False, "$k{=}10$"),
+                     ("hash_chain", 5, False, "$k{=}5$"), ("hash_chain", 5, True, "$k{=}5$ (m)"),
+                     ("hash_chain", 2, False, "$k{=}2$")]
+
+
+def table_attack_campaign(out: Out, results_dir: str, filename: str = "campaign.json") -> None:
+    path = os.path.join(results_dir, "streaming", "mitm", filename)
     if not os.path.isfile(path):
         return
     with open(path) as f:
         doc = json.load(f)
     df = pd.DataFrame(doc["rows"])
     df["k"] = df["checkpoint_interval"].fillna(0).astype(int)
+    v3 = "merge_final" in df
+    if v3:
+        df["merge_final"] = df["merge_final"].fillna(False).astype(bool)
+        cells = CAMPAIGN_CELLS_V3
+    else:
+        df["merge_final"] = False
+        cells = [(s, k, False, n) for s, k, n in CAMPAIGN_CELLS]
+
+    def sel(s, k, m, a):
+        return df[(df["strategy"] == s) & (df["k"] == (k or 0)) & (df["merge_final"] == m) & (df["attack"] == a)]
     configs = [c for c in PROTECTED if c in set(df["config"])]
     chunk = 5
     # Trials within one captured stream are not independent (they differ only in attack
@@ -1660,6 +1720,10 @@ def table_attack_campaign(out: Out, results_dir: str) -> None:
     out.num("Stream attack campaign: confidence bounds", "Stream-level (cluster) 95% bound, all-detected entry",
             f"{n_streams}/{n_streams} streams -> lower bound {s_lo:.1%} (trial-level, assuming independence: "
             f"{n_trials}/{n_trials} -> {t_lo:.2%})")
+    attacks = [(a, "\\quad non-enforcing client" if a == "checkpoint_strip_v2client" else n)
+               for a, n in CAMPAIGN_ATTACKS]
+    merged_note = (r" (m): merged terminal record. Detection by the AEAD-only baseline holds for the live client only "
+                   r"(claim C5)." if v3 else "")
     lines = [r"\begin{table*}[t]", r"\centering",
              fr"\caption{{Stream-integrity campaign on real Llama streams ({doc['max_tokens']} tokens, {chunk}-token chunks), "
              fr"pooled over {len(configs)} configurations: {doc['trials']} trials per configuration and cell, each on a random "
@@ -1669,38 +1733,46 @@ def table_attack_campaign(out: Out, results_dir: str) -> None:
              r"position and are not independent, so we take the stream as the unit: 100\% detected means the attack was "
              fr"detected at every sampled position on all {n_streams} streams (exact 95\% lower bound "
              fr"{100 * s_lo:.1f}\% of streams); 0\% means it was detected on none (upper bound {100 * (1 - s_lo):.1f}\%). "
-             fr"Treating trials as independent would give {100 * t_lo:.2f}\%, which the design does not support. "
-             r"Benign: unmodified streams rejected (false rejections).}",
-             r"\label{tab:campaign}", r"\setlength{\tabcolsep}{2.5pt}", r"\scriptsize",
-             r"\begin{tabular}{@{}l" + "r" * len(CAMPAIGN_CELLS) + r"@{}}", r"\toprule",
-             "Attack & " + " & ".join(n for _, _, n in CAMPAIGN_CELLS) + r" \\", r"\midrule"]
-    benign = []
-    for s, k, _ in CAMPAIGN_CELLS:
-        g = df[(df["strategy"] == s) & (df["k"] == (k or 0)) & (df["attack"] == "benign")]
+             fr"Benign: unmodified streams rejected (false rejections), with a one-sided 95\% upper bound.{merged_note}}}",
+             r"\label{tab:campaign}", r"\setlength{\tabcolsep}{2.2pt}", r"\scriptsize",
+             r"\begin{tabular}{@{}l" + "r" * len(cells) + r"@{}}", r"\toprule",
+             "Attack & " + " & ".join(c[3] for c in cells) + r" \\", r"\midrule"]
+    benign, b_n, b_d = [], 0, 0
+    for s, k, m, _ in cells:
+        g = sel(s, k, m, "benign")
         n, d = int(g["n"].sum()), int(g["detected"].sum())
-        hi = 1 - 0.05 ** (1 / n) if d == 0 and n else np.nan  # exact one-sided-ish bound for 0 events
+        b_n, b_d = b_n + n, b_d + d
+        hi = 1 - 0.05 ** (1 / n) if d == 0 and n else np.nan  # one-sided 95% bound for 0 events
         benign.append(f"{d}/{n}" + (f" ($<${hi:.1%})".replace("%", r"\%") if d == 0 and n else ""))
-    lines.append(r"Benign (false rejections) & " + " & ".join(benign) + r" \\")
+    lines.append(r"Benign & " + " & ".join(benign) + r" \\")
     lines.append(r"\midrule")
-    for a, name in CAMPAIGN_ATTACKS:
-        cells, any_row = [], False
-        for s, k, _ in CAMPAIGN_CELLS:
-            g = df[(df["strategy"] == s) & (df["k"] == (k or 0)) & (df["attack"] == a)]
+    if b_n:
+        out.num("Stream attack campaign: false rejections", "All cells",
+                f"{b_d}/{b_n} (one-sided 95% upper bound {1 - 0.05 ** (1 / b_n):.2%})" if b_d == 0 else f"{b_d}/{b_n}")
+    totals = {"enforcing": [0, 0], "non_enforcing": [0, 0]}
+    for a, name in attacks:
+        row, any_row = [], False
+        for s, k, m, label in cells:
+            g = sel(s, k, m, a)
             if g.empty or g["n"].sum() == 0:
-                cells.append("--")
+                row.append("--")
                 continue
             any_row = True
             n, d, mid = int(g["n"].sum()), int(g["detected"].sum()), int(g["mid_stream"].fillna(0).sum())
+            t = totals["non_enforcing" if a == "checkpoint_strip_v2client" else "enforcing"]
+            t[0], t[1] = t[0] + d, t[1] + n
             unv = (g["unverified_at_detection_mean"] * g["n"]).sum() / n if g["unverified_at_detection_mean"].notna().any() else np.nan
-            cells.append(f"{100 * d / n:.0f} / {100 * mid / n:.0f} / {unv:.1f}")
+            row.append(f"{100 * d / n:.0f} / {100 * mid / n:.0f} / {unv:.1f}")
             lo, hi = clopper_pearson_ci(d, n)
             out.num("Stream attack campaign (pooled over configurations)",
-                    f"{name.replace(chr(92) + 'quad ', '').strip()} -- {s} k={k or 'inf'}",
+                    f"{name.replace(chr(92) + 'quad ', '').strip()} -- {s} k={k or 'inf'}{' merged' if m else ''}",
                     f"detected {d}/{n} (95% CI {lo:.4f}-{hi:.4f}), mid-stream {mid / n:.1%}, mean unverified chunks "
                     f"at rejection {unv:.2f}, mean attacker-influenced chunks shown "
                     f"{(g['exposure_chunks_mean'] * g['n']).sum() / n if g['exposure_chunks_mean'].notna().any() else float('nan'):.2f}")
         if any_row:
-            lines.append(f"{name} & " + " & ".join(cells) + r" \\")
+            lines.append(f"{name} & " + " & ".join(row) + r" \\")
+    for kind, (d, n) in totals.items():
+        out.num("Stream attack campaign: totals", kind.replace("_", "-") + " client", f"{d:,}/{n:,} detected")
     lines += [r"\bottomrule", r"\end{tabular}", r"\end{table*}", ""]
     out.table("tab_campaign", "\n".join(lines))
     per_cfg = df[df["attack"] != "benign"].groupby("config").apply(
@@ -1811,10 +1883,23 @@ def main() -> None:
     ap.add_argument("--manifest", default=None,
                     help="JSON written by bench.paper_runs; fills any run-id option not given explicitly "
                          "(default: <results-dir>/paper_runs.json if it exists)")
+    ap.add_argument("--round3", action="store_true",
+                    help="Use the December 2026 runs (manifest keys *_v3, campaign_v3.json) for concurrency, "
+                         "payload, network, session reuse, checkpoints and the attack campaign")
     args = ap.parse_args()
 
     manifest_path = args.manifest or os.path.join(args.results_dir, "paper_runs.json")
     manifest = None
+    args.campaign_file = "campaign.json"
+    if args.round3:
+        with open(manifest_path) as f:
+            m3 = json.load(f)
+        args.concurrency_run_id = args.concurrency_run_id or [m3["concurrency_v3"]]
+        args.payload_run_id = args.payload_run_id or m3["payload_v3"]
+        args.network_run_id = args.network_run_id or m3["network_v3"]
+        args.amortization_run_id = args.amortization_run_id or m3["amortization_v3"]
+        args.checkpoint_run_id = args.checkpoint_run_id or m3["checkpoint_v3"]
+        args.campaign_file = "campaign_v3.json"
     if os.path.isfile(manifest_path):
         with open(manifest_path) as f:
             manifest = json.load(f)
@@ -1883,7 +1968,7 @@ def main() -> None:
     fig_streaming(out, sdf, args.streaming_run_id)
     table_streaming(out, sdf, args.streaming_run_id)
     table_dominance(out, conc_df, sdf, args.results_dir)
-    table_attack_campaign(out, args.results_dir)
+    table_attack_campaign(out, args.results_dir, args.campaign_file)
     table_key_substitution(out, args.results_dir)
     table_auth_cost(out, args.results_dir, manifest.get("auth_cost", []) if manifest else [], args.warmup_fraction)
 
@@ -1899,7 +1984,7 @@ def main() -> None:
         out.notes.append("No payload-profile sweep given (--payload-run-id); Table II in the draft is n=1 per profile.")
     if args.checkpoint_run_id:
         cdf = load_streaming(args.results_dir, args.checkpoint_run_id)
-        camp_path = os.path.join(args.results_dir, "streaming", "mitm", "campaign.json")
+        camp_path = os.path.join(args.results_dir, "streaming", "mitm", args.campaign_file)
         attacks = json.load(open(camp_path))["rows"] if os.path.isfile(camp_path) else []
         fig_checkpoint_frontier(out, cdf, args.checkpoint_run_id, attacks)
         table_checkpoint(out, cdf)
@@ -1911,7 +1996,8 @@ def main() -> None:
     else:
         out.notes.append("No network-emulation sweep given (--network-run-id); all latency is over loopback.")
 
-    table_environment(out, os.path.join(args.output_dir, "environment.json"))
+    if not args.round3:  # the journal's environment table covers both campaigns and is edited by hand
+        table_environment(out, os.path.join(args.output_dir, "environment.json"))
     out.write_numbers({
         "Concurrency sweep": conc_label + ("  **(PROVISIONAL)**" if provisional else ""),
         "Streaming sweep": f"{args.streaming_run_id} ({sdf['backend'].iloc[0] if 'backend' in sdf else 'backend not recorded'}; "

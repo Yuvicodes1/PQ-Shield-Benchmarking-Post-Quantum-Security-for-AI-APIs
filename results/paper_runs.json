@@ -23,7 +23,14 @@
     18,
     19,
     20,
-    21
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28
   ],
   "failed_steps": [],
   "concurrency": "20261002T125818",
@@ -52,7 +59,7 @@
     "20261002T160702",
     "20261002T161201"
   ],
-  "finished": "2026-10-02T21:27:10",
+  "finished": "2026-12-09T20:07:54",
   "environment": {
     "captured": "2026-10-02T21:25:49",
     "os": "Darwin 26.6.2",
@@ -149,5 +156,126 @@
       "auth": false,
       "run_id": "20261002T211449"
     }
-  ]
+  ],
+  "environment_round3": {
+    "captured": "2026-12-09T17:29:41",
+    "os": "Darwin 27.2.1",
+    "machine": "arm64",
+    "cpu": "Apple M3",
+    "cpu_count": 8,
+    "memory_gb": 16.0,
+    "python": "3.13.5",
+    "packages": {
+      "fastapi": "0.141.1",
+      "uvicorn": "0.52.4",
+      "httpx": "0.28.1",
+      "cryptography": "50.0.0",
+      "numpy": "2.5.2",
+      "scipy": "1.18.1",
+      "pandas": "3.0.5",
+      "scikit-learn": "1.9.0",
+      "matplotlib": "3.11.1",
+      "llama_cpp_python": "0.3.35",
+      "psutil": "7.2.2"
+    },
+    "openssl": "OpenSSL 4.0.1 9 Jun 2026",
+    "liboqs_commit": "8979276ad1eb008215aa78a3c56b3649f604bbb1",
+    "repo_commit": "1e8321c14c8af7a18b6969c96dcb533eeaf2fcff",
+    "repo_dirty": true,
+    "llama_model_file": "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+    "llama_model_sha256": "6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff",
+    "classifier_model_sha256": "68b46ef7e1efce32db2db191a0572cac220463c92b508f2b7daed339fb330ad4",
+    "power": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=22872163)\t100%; charged; 0:00 remaining present: true",
+    "somaxconn": "1024"
+  },
+  "streaming_v3": "20261209T120340",
+  "checkpoint_v3": "20261209T123451",
+  "streaming_network": [
+    {
+      "backend": "llama_cpp",
+      "network": "localhost",
+      "run_id": "20261209T125952"
+    },
+    {
+      "backend": "llama_cpp",
+      "network": "metro",
+      "run_id": "20261209T130810"
+    },
+    {
+      "backend": "llama_cpp",
+      "network": "wan",
+      "run_id": "20261209T131631"
+    },
+    {
+      "backend": "llama_cpp",
+      "network": "mobile",
+      "run_id": "20261209T132504"
+    },
+    {
+      "backend": "synthetic-150tps",
+      "network": "localhost",
+      "run_id": "20261209T133444"
+    },
+    {
+      "backend": "synthetic-150tps",
+      "network": "wan",
+      "run_id": "20261209T133726"
+    },
+    {
+      "backend": "synthetic-150tps",
+      "network": "mobile",
+      "run_id": "20261209T134018"
+    }
+  ],
+  "chunk_sensitivity": "20261209T134317",
+  "attack_campaign_v3": "results/streaming/mitm/campaign_v3.json",
+  "concurrency_v3": "20261209T172942",
+  "payload_v3": [
+    "20261209T164839",
+    "20261209T164943",
+    "20261209T165015",
+    "20261209T165046"
+  ],
+  "network_v3": [
+    "20261209T165118",
+    "20261209T165224",
+    "20261209T165339",
+    "20261209T165519"
+  ],
+  "amortization_v3": [
+    "20261209T165739",
+    "20261209T170506",
+    "20261209T171138"
+  ],
+  "concurrency_v3_somaxconn128": "20261209T143941",
+  "environment_round3_steps22_28": {
+    "captured": "2026-12-09T12:03:39",
+    "os": "Darwin 27.2.1",
+    "machine": "arm64",
+    "cpu": "Apple M3",
+    "cpu_count": 8,
+    "memory_gb": 16.0,
+    "python": "3.13.5",
+    "packages": {
+      "fastapi": "0.141.1",
+      "uvicorn": "0.52.4",
+      "httpx": "0.28.1",
+      "cryptography": "50.0.0",
+      "numpy": "2.5.2",
+      "scipy": "1.18.1",
+      "pandas": "3.0.5",
+      "scikit-learn": "1.9.0",
+      "matplotlib": "3.11.1",
+      "llama_cpp_python": "0.3.35",
+      "psutil": "7.2.2"
+    },
+    "openssl": "OpenSSL 4.0.1 9 Jun 2026",
+    "liboqs_commit": "8979276ad1eb008215aa78a3c56b3649f604bbb1",
+    "repo_commit": "1e8321c14c8af7a18b6969c96dcb533eeaf2fcff",
+    "repo_dirty": true,
+    "llama_model_file": "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+    "llama_model_sha256": "6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff",
+    "classifier_model_sha256": "68b46ef7e1efce32db2db191a0572cac220463c92b508f2b7daed339fb330ad4",
+    "power": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=22872163)\t53%; charging; 2:22 remaining present: true"
+  }
 }

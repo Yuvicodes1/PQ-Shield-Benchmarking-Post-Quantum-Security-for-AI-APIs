@@ -1,0 +1,29 @@
+\begin{table*}[t]
+\centering
+\caption{Signature schedules, release policies, and the merged terminal record on Llama-3.2-3B (200-token responses in forty 5-token chunks; median of five repetitions). Signature bytes for Hybrid (ECDSA P-256) and Full PQC (ML-DSA-65); all other columns Full PQC. Hybrid-KEX-PQ sends the same signature bytes as Full PQC and under 200\,B more on the wire; its TTFVT is within 53\,ms of Full PQC's for $k\le20$ and within 131\,ms at $k{=}\infty$, where TTFVT equals the generation time. Wire: handshake, request, and SSE response body (base64, JSON, and event framing), without HTTP headers. \emph{Display-on-decrypt}: most tokens shown before a verified signature covers them. \emph{Verify-then-release}: time to first verified token (TTFVT) and the delay between decrypting a chunk and releasing it (longest, mean). Merged: the terminal signature is carried by the last chunk, $\lceil n/k\rceil$ instead of $\lfloor n/k\rfloor+1$ signatures. Signature counts and bytes match the analytic model in every cell.}
+\label{tab:release}
+\setlength{\tabcolsep}{3.2pt}
+\footnotesize
+\begin{tabular}{@{}lrrrrrrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{Signature bytes} & & Display-on-decrypt & \multicolumn{4}{c}{Verify-then-release (ms)} \\
+\cmidrule(lr){3-4}\cmidrule(lr){6-6}\cmidrule(l){7-10}
+Schedule & Sigs & ECDSA & ML-DSA-65 & Wire B & exposure (tokens) & TTFT & TTFVT & delay max & mean \\
+\midrule
+Per-chunk & 41 & 2,912 & 135,669 & 197,616 & 0 & 162 & 162 & 0 & 0 \\
+Per-chunk, merged & 40 & 2,843 & 132,360 & 193,171 & 0 & 170 & 170 & 0 & 0 \\
+Chain $k{=}2$ & 21 & 1,490 & 69,489 & 111,333 & 5 & 151 & 301 & 152 & 75 \\
+Chain $k{=}2$, merged & 20 & 1,419 & 66,180 & 106,790 & 5 & 165 & 306 & 188 & 74 \\
+Chain $k{=}5$ & 9 & 639 & 29,781 & 57,980 & 20 & 144 & 738 & 705 & 307 \\
+Chain $k{=}5$, merged & 8 & 567 & 26,472 & 53,453 & 20 & 181 & 795 & 634 & 304 \\
+Chain $k{=}10$ & 5 & 355 & 16,545 & 40,266 & 45 & 144 & 1,468 & 1,334 & 662 \\
+Chain $k{=}10$, merged & 4 & 284 & 13,236 & 35,682 & 45 & 186 & 1,570 & 1,458 & 687 \\
+Chain $k{=}20$ & 3 & 214 & 9,927 & 31,435 & 95 & 147 & 3,084 & 2,948 & 1,442 \\
+Chain $k{=}20$, merged & 2 & 142 & 6,618 & 26,765 & 95 & 182 & 3,103 & 2,960 & 1,487 \\
+Chain $k{=}\infty$ & 1 & 70 & 3,309 & 22,423 & 200 & 153 & 6,106 & 5,953 & 2,986 \\
+Chain $k{=}\infty$, merged & 1 & 71 & 3,309 & 22,262 & 195 & 179 & 6,180 & 6,001 & 2,983 \\
+\addlinespace
+AEAD only (no signatures) & 0 & 0 & 0 & 15,464 & 0 & 151 & 151 & 0 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table*}

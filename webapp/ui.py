@@ -84,6 +84,10 @@ h1, h2, h3 {letter-spacing: -0.015em;}
 .pq-tok-rejected {color: #c0392b; text-decoration: line-through;}
 .pq-legend {font-size: 0.8rem; opacity: 0.75; margin-top: 0.4rem;}
 
+/* clickable configuration cards (Home) */
+[class*="st-key-cfgcard_"] {transition: border-color .15s ease, transform .15s ease;}
+[class*="st-key-cfgcard_"]:hover {border-color: rgba(79,70,229,0.5) !important; transform: translateY(-1px);}
+
 /* section header */
 .pq-section {margin: 1.6rem 0 0.6rem 0;}
 .pq-section h3 {margin: 0; padding: 0;}

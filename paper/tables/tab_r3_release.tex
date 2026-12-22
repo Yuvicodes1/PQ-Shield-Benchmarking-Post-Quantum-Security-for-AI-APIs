@@ -1,0 +1,62 @@
+\begin{table*}[t]
+\centering
+\caption{Receipt, verification, and release on Llama-3.2-3B (200-token responses, 5-token chunks; median over repetitions). The client verifies a chunk's signature before decrypting it. \emph{Display-on-decrypt}: every chunk is shown when decrypted; exposure = most tokens shown before a verified signature covers them. \emph{Verify-then-release}: a chunk is released only once covered; nothing unverified is shown, at the cost of the time to first verified token (TTFVT) and the release delay (decryption to coverage, longest and mean). ``Merged'': the terminal record rides on the last chunk ($\lceil n/k\rceil$ signatures; one token of server lookahead). Wire: handshake, request, and the SSE body (base64, JSON, and event framing), excluding HTTP headers.}
+\label{tab:r3_release}
+\setlength{\tabcolsep}{3pt}
+\footnotesize
+\begin{tabular}{@{}llrrrrrrrr@{}}
+\toprule
+ & & & & & Display & \multicolumn{4}{c}{Verify-then-release (ms)} \\
+\cmidrule(lr){6-6}\cmidrule(l){7-10}
+Config. & Schedule & Sigs & Sig.\ B & Wire B & exp.\ (tok) & TTFT & TTFVT & delay max & mean \\
+\midrule
+Hybrid & Per-chunk & 41 & 2,912 & 18,214 & 0 & 156 & 156 & 0 & 0 \\
+ & Per-chunk, merged end & 40 & 2,843 & 18,029 & 0 & 183 & 183 & 0 & 0 \\
+ & Chain $k{=}1$ & 41 & 2,910 & 20,821 & 0 & 167 & 167 & 0 & 0 \\
+ & Chain $k{=}1$, merged & 40 & 2,837 & 20,491 & 0 & 187 & 187 & 0 & 0 \\
+ & Chain $k{=}2$ & 21 & 1,490 & 18,283 & 5 & 171 & 339 & 255 & 90 \\
+ & Chain $k{=}2$, merged & 20 & 1,419 & 17,932 & 5 & 207 & 372 & 281 & 93 \\
+ & Chain $k{=}5$ & 9 & 639 & 16,655 & 20 & 168 & 858 & 969 & 364 \\
+ & Chain $k{=}5$, merged & 8 & 567 & 16,444 & 20 & 212 & 929 & 855 & 356 \\
+ & Chain $k{=}10$ & 5 & 355 & 16,200 & 45 & 155 & 1,701 & 1,824 & 812 \\
+ & Chain $k{=}10$, merged & 4 & 284 & 15,944 & 45 & 195 & 1,960 & 1,751 & 815 \\
+ & Chain $k{=}20$ & 3 & 214 & 15,930 & 95 & 169 & 3,529 & 3,462 & 1,635 \\
+ & Chain $k{=}20$, merged & 2 & 142 & 15,718 & 95 & 214 & 3,756 & 3,655 & 1,848 \\
+ & Chain $k{=}\infty$ & 1 & 70 & 15,637 & 200 & 176 & 7,619 & 7,424 & 3,649 \\
+ & Chain $k{=}\infty$, merged & 1 & 71 & 15,479 & 195 & 170 & 5,774 & 5,617 & 2,815 \\
+ & AEAD only (no signatures) & 0 & 0 & 13,040 & 0 & 180 & 180 & 0 & 0 \\
+\addlinespace
+Full PQC & Per-chunk & 41 & 135,669 & 197,616 & 0 & 162 & 162 & 0 & 0 \\
+ & Per-chunk, merged end & 40 & 132,360 & 193,171 & 0 & 170 & 170 & 0 & 0 \\
+ & Chain $k{=}1$ & 41 & 135,669 & 200,299 & 0 & 152 & 152 & 0 & 0 \\
+ & Chain $k{=}1$, merged & 40 & 132,360 & 195,699 & 0 & 179 & 179 & 0 & 0 \\
+ & Chain $k{=}2$ & 21 & 69,489 & 111,333 & 5 & 151 & 301 & 152 & 75 \\
+ & Chain $k{=}2$, merged & 20 & 66,180 & 106,790 & 5 & 165 & 306 & 188 & 74 \\
+ & Chain $k{=}5$ & 9 & 29,781 & 57,980 & 20 & 144 & 738 & 705 & 307 \\
+ & Chain $k{=}5$, merged & 8 & 26,472 & 53,453 & 20 & 181 & 795 & 634 & 304 \\
+ & Chain $k{=}10$ & 5 & 16,545 & 40,266 & 45 & 144 & 1,468 & 1,334 & 662 \\
+ & Chain $k{=}10$, merged & 4 & 13,236 & 35,682 & 45 & 186 & 1,570 & 1,458 & 687 \\
+ & Chain $k{=}20$ & 3 & 9,927 & 31,435 & 95 & 147 & 3,084 & 2,948 & 1,442 \\
+ & Chain $k{=}20$, merged & 2 & 6,618 & 26,765 & 95 & 182 & 3,103 & 2,960 & 1,487 \\
+ & Chain $k{=}\infty$ & 1 & 3,309 & 22,423 & 200 & 153 & 6,106 & 5,953 & 2,986 \\
+ & Chain $k{=}\infty$, merged & 1 & 3,309 & 22,262 & 195 & 179 & 6,180 & 6,001 & 2,983 \\
+ & AEAD only (no signatures) & 0 & 0 & 15,464 & 0 & 151 & 151 & 0 & 0 \\
+\addlinespace
+Hybrid-KEX-PQ & Per-chunk & 41 & 135,669 & 197,801 & 0 & 156 & 157 & 0 & 0 \\
+ & Per-chunk, merged end & 40 & 132,360 & 193,198 & 0 & 190 & 190 & 0 & 0 \\
+ & Chain $k{=}1$ & 41 & 135,669 & 200,307 & 0 & 155 & 155 & 0 & 0 \\
+ & Chain $k{=}1$, merged & 40 & 132,360 & 195,788 & 0 & 182 & 182 & 0 & 0 \\
+ & Chain $k{=}2$ & 21 & 69,489 & 111,414 & 5 & 157 & 314 & 159 & 79 \\
+ & Chain $k{=}2$, merged & 20 & 66,180 & 106,802 & 5 & 181 & 337 & 187 & 79 \\
+ & Chain $k{=}5$ & 9 & 29,781 & 58,097 & 20 & 152 & 775 & 655 & 312 \\
+ & Chain $k{=}5$, merged & 8 & 26,472 & 53,561 & 20 & 183 & 805 & 629 & 308 \\
+ & Chain $k{=}10$ & 5 & 16,545 & 40,325 & 45 & 158 & 1,521 & 1,500 & 712 \\
+ & Chain $k{=}10$, merged & 4 & 13,236 & 35,775 & 45 & 179 & 1,567 & 1,394 & 688 \\
+ & Chain $k{=}20$ & 3 & 9,927 & 31,498 & 95 & 153 & 3,123 & 2,970 & 1,475 \\
+ & Chain $k{=}20$, merged & 2 & 6,618 & 26,881 & 95 & 181 & 3,149 & 2,968 & 1,461 \\
+ & Chain $k{=}\infty$ & 1 & 3,309 & 22,607 & 200 & 141 & 6,237 & 6,093 & 3,015 \\
+ & Chain $k{=}\infty$, merged & 1 & 3,309 & 22,371 & 195 & 177 & 6,277 & 6,106 & 3,024 \\
+ & AEAD only (no signatures) & 0 & 0 & 15,558 & 0 & 154 & 154 & 0 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table*}

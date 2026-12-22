@@ -97,6 +97,10 @@ class ResourceSampler:
         return self.samples
 
     def summary(self) -> dict:
+        # Stop first: a sampler left running keeps polling until the server
+        # exits, and one is created per cell (per transaction in
+        # bench.streaming_runner), so they piled up in the load generator.
+        self.stop()
         if not self.samples:
             return {
                 "cpu_percent_mean": None, "cpu_percent_max": None,

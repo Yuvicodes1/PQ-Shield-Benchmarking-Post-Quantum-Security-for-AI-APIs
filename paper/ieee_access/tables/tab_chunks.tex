@@ -1,0 +1,29 @@
+\begin{table}[t]
+\centering
+\caption{Chunk size and response length, Full PQC (ML-DSA-65) on Llama-3.2-3B (median of three repetitions). Sig.\ B: signature bytes for a 200-token response. Sig./payload: signature bytes over the encrypted payload they protect (AEAD records, 28\,B of nonce and tag included) for 50-, 200-, and 500-token responses. Exposure: tokens displayed before a verified signature covers them (display-on-decrypt). $k$ counts chunks, so $k{=}5$ covers $5c$ tokens at chunk size $c$.}
+\label{tab:chunks}
+\setlength{\tabcolsep}{2.8pt}
+\footnotesize
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & Chunk & Sig.\ B & \multicolumn{3}{c}{Sig./payload} & Exp. \\
+\cmidrule(lr){4-6}
+Schedule & (tok) & (200 tok) & 50 & 200 & 500 & (tok) \\
+\midrule
+Per-chunk & 1 & 665,109 & 101$\times$ & 100$\times$ & 99$\times$ & 0 \\
+ & 5 & 135,669 & 68$\times$ & 61$\times$ & 61$\times$ & 0 \\
+ & 10 & 69,489 & 49$\times$ & 42$\times$ & 43$\times$ & 0 \\
+ & 20 & 36,399 & 38$\times$ & 27$\times$ & 25$\times$ & 0 \\
+\addlinespace
+Chain $k{=}5$ & 1 & 135,669 & 22$\times$ & 20$\times$ & 20$\times$ & 4 \\
+ & 5 & 29,781 & 19$\times$ & 14$\times$ & 13$\times$ & 20 \\
+ & 10 & 16,545 & 16$\times$ & 10$\times$ & 9$\times$ & 40 \\
+ & 20 & 9,927 & 10$\times$ & 7$\times$ & 6$\times$ & 80 \\
+\addlinespace
+Chain $k{=}\infty$ & 1 & 3,309 & 2.0$\times$ & 0.5$\times$ & 0.2$\times$ & all \\
+ & 5 & 3,309 & 6.1$\times$ & 1.5$\times$ & 0.6$\times$ & all \\
+ & 10 & 3,309 & 7.8$\times$ & 2.0$\times$ & 0.8$\times$ & all \\
+ & 20 & 3,309 & 9.3$\times$ & 2.4$\times$ & 1.0$\times$ & all \\
+\bottomrule
+\end{tabular}
+\end{table}

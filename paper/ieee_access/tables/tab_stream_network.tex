@@ -1,0 +1,31 @@
+\begin{table}[t]
+\centering
+\caption{Streaming over emulated paths, Full PQC (ML-DSA-65), synthetic generator at 150 tokens/s, 200-token responses in 5-token chunks (median of five repetitions; byte-level emulation, a lower bound, Section~\ref{sec:netem}). Wire: total bytes including SSE framing. Done: time until the whole response is verified. $\Delta$: Done minus the AEAD-only baseline on the same path.}
+\label{tab:stream_network}
+\setlength{\tabcolsep}{2.6pt}
+\footnotesize
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Path & Schedule & Wire B & TTFT & TTFVT & Done & $\Delta$ \\
+ & & & (ms) & (ms) & (ms) & (ms) \\
+\midrule
+Loopback & AEAD only & 16,463 & 53 & 53 & 2,006 & -- \\
+ & Per-chunk & 198,596 & 52 & 52 & 1,987 & $-19$ \\
+ & Chain $k{=}5$ & 58,984 & 52 & 250 & 1,948 & $-58$ \\
+ & Chain $k{=}\infty$ & 23,407 & 54 & 1,966 & 1,966 & $-40$ \\
+ & Buffer-and-sign & 13,544 & 1,977 & 1,977 & 1,977 & $-29$ \\
+\addlinespace
+WAN & AEAD only & 16,464 & 108 & 109 & 2,003 & -- \\
+(50\,ms, & Per-chunk & 198,582 & 108 & 109 & 2,046 & $+43$ \\
+20\,Mbit/s) & Chain $k{=}5$ & 58,984 & 107 & 307 & 2,007 & $+4$ \\
+ & Chain $k{=}\infty$ & 23,408 & 111 & 2,022 & 2,022 & $+19$ \\
+ & Buffer-and-sign & 13,542 & 2,015 & 2,016 & 2,016 & $+13$ \\
+\addlinespace
+Mobile & AEAD only & 16,462 & 158 & 158 & 2,029 & -- \\
+(100\,ms, & Per-chunk & 198,590 & 166 & 166 & 1,997 & $-32$ \\
+5\,Mbit/s) & Chain $k{=}5$ & 58,987 & 159 & 366 & 2,081 & $+52$ \\
+ & Chain $k{=}\infty$ & 23,408 & 155 & 2,015 & 2,015 & $-14$ \\
+ & Buffer-and-sign & 13,543 & 2,056 & 2,056 & 2,056 & $+27$ \\
+\bottomrule
+\end{tabular}
+\end{table}

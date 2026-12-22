@@ -234,9 +234,14 @@ def build_app(config_name: str) -> FastAPI:
         chunk_size_tokens = max(1, int(body.get("chunk_size_tokens", 5)))
         max_tokens = max(1, int(body.get("max_tokens", 200)))
         checkpoint_interval = body.get("checkpoint_interval")  # only used by hash_chain
+        # Fold the terminal record into the last chunk (crypto/streaming.py,
+        # "MERGED TERMINAL RECORD"); costs one token of lookahead per chunk.
+        merge_final = bool(body.get("merge_final", False)) and strategy_name != "buffer_and_sign"
 
         try:
             strategy_kwargs = {"checkpoint_interval": checkpoint_interval} if strategy_name == "hash_chain" else {}
+            if merge_final:
+                strategy_kwargs["merge_final"] = True
             strategy = get_server_strategy(strategy_name, server_crypto, req.handshake_id, session_key,
                                             **strategy_kwargs)
         except ValueError as exc:
@@ -255,29 +260,41 @@ def build_app(config_name: str) -> FastAPI:
 
         async def event_generator():
             index = 0
+            n_tokens = 0
             token_buffer: list[str] = []
             t_start = time.perf_counter()
 
-            def flush_buffer() -> str | None:
+            def flush(tokens: list[str], is_last: bool = False) -> str | None:
                 nonlocal index
-                if not token_buffer:
+                if not tokens:
                     return None
-                text = "".join(token_buffer)
-                token_buffer.clear()
-                wire_chunk = strategy.add_chunk(text.encode(), index)
+                wire_chunk = strategy.add_chunk("".join(tokens).encode(), index, is_last=is_last)
                 index += 1
                 if wire_chunk is None:
                     return None
                 return f"data: {json.dumps(_encode_for_wire(wire_chunk))}\n\n"
 
             async for token in aiter_sync_generator(backend.stream(prompt, max_tokens)):
-                token_buffer.append(token)
-                if len(token_buffer) >= chunk_size_tokens:
-                    sse_line = flush_buffer()
-                    if sse_line:
-                        yield sse_line
+                n_tokens += 1
+                if merge_final:
+                    # One token of lookahead: a full chunk leaves only once the
+                    # next token exists, so the server knows whether it is last.
+                    if len(token_buffer) >= chunk_size_tokens:
+                        sse_line = flush(token_buffer[:chunk_size_tokens])
+                        del token_buffer[:chunk_size_tokens]
+                        if sse_line:
+                            yield sse_line
+                    token_buffer.append(token)
+                else:
+                    token_buffer.append(token)
+                    if len(token_buffer) >= chunk_size_tokens:
+                        sse_line = flush(list(token_buffer))
+                        token_buffer.clear()
+                        if sse_line:
+                            yield sse_line
 
-            trailing = flush_buffer()
+            trailing = flush(list(token_buffer), is_last=merge_final)
+            token_buffer.clear()
             if trailing:
                 yield trailing
 
@@ -286,7 +303,8 @@ def build_app(config_name: str) -> FastAPI:
                 yield f"data: {json.dumps(_encode_for_wire(final))}\n\n"
 
             total_ms = (time.perf_counter() - t_start) * 1000
-            yield f"event: done\ndata: {json.dumps({'n_chunks': index, 'total_ms': total_ms})}\n\n"
+            yield (f"event: done\ndata: "
+                   f"{json.dumps({'n_chunks': index, 'n_tokens': n_tokens, 'total_ms': total_ms})}\n\n")
 
             server_crypto.forget(req.handshake_id)
 

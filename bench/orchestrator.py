@@ -75,6 +75,38 @@ def _start_server(config_key: str, port: int, log_path: str, extra_env: dict | N
     return proc
 
 
+class RemoteAgent:
+    """Drives bench.server_agent on a separate server host, so the load
+    generator (this process) and the server no longer share a CPU."""
+
+    def __init__(self, url: str, token: str | None = None):
+        self.url = url.rstrip("/")
+        self.host = httpx.URL(self.url).host
+        self.headers = {"X-Agent-Token": token or os.environ.get("PQ_SHIELD_AGENT_TOKEN", "")}
+
+    def _post(self, path: str, body: dict | None = None) -> dict:
+        r = httpx.post(f"{self.url}{path}", json=body or {}, headers=self.headers, timeout=30.0)
+        r.raise_for_status()
+        return r.json()
+
+    def info(self) -> dict:
+        r = httpx.get(f"{self.url}/info", headers=self.headers, timeout=10.0)
+        r.raise_for_status()
+        return r.json()
+
+    def start(self, config_key: str, port: int, env: dict) -> int:
+        return self._post("/start", {"config": config_key, "port": port, "env": env})["pid"]
+
+    def stop(self) -> None:
+        self._post("/stop")
+
+    def sampler_start(self) -> None:
+        self._post("/sampler/start")
+
+    def sampler_summary(self) -> dict:
+        return self._post("/sampler/summary")
+
+
 def _wait_healthy(base_url: str, timeout_s: float = 20.0) -> None:
     deadline = time.time() + timeout_s
     last_err = None
@@ -118,13 +150,25 @@ def run_full_sweep(
     network_profile: str = "localhost",
     requests_per_handshake: int = 1,
     auth_handshake: bool = False,
+    remote_agent: str | None = None,
 ) -> list[dict]:
+    """remote_agent: URL of bench.server_agent on a separate server host.
+    The servers then run there and only the load generator runs here."""
     os.makedirs(raw_dir, exist_ok=True)
     os.makedirs(log_dir, exist_ok=True)
     summary_dir = summary_dir or os.path.join(REPO_ROOT, "results", "sweep_summaries")
     os.makedirs(summary_dir, exist_ok=True)
-    server_url = f"http://127.0.0.1:{port}"
+    agent = RemoteAgent(remote_agent) if remote_agent else None
+    server_url = f"http://{agent.host}:{port}" if agent else f"http://127.0.0.1:{port}"
     netem = NETWORK_PROFILES[network_profile]
+    if agent and netem:
+        raise ValueError("network emulation is local-only; use the physical link for two-host runs")
+    host_info = dict(HOST_INFO)
+    if agent:
+        remote = agent.info()
+        host_info = {"client_" + k: v for k, v in HOST_INFO.items()}
+        host_info.update({k: v for k, v in remote.items() if k.startswith("host_")})
+        host_info["two_host"] = True
     # With a network profile, the load generator talks to the emulating proxy
     # (bench.netem_proxy) and the proxy to the server; health checks still go
     # straight to the server.
@@ -145,11 +189,16 @@ def run_full_sweep(
         log_path = os.path.join(log_dir, f"server-{config_key}.log")
         print(f"\n=== Starting server: {config_key} ({SERVER_MODULES[config_key]}), "
               f"payload_profile={payload_profile} ===", flush=True)
-        proc = _start_server(config_key, port, log_path, extra_env=extra_env)
+        if agent:
+            proc = None
+            remote_pid = agent.start(config_key, port, extra_env)
+        else:
+            proc = _start_server(config_key, port, log_path, extra_env=extra_env)
         proxy = None
         try:
-            _wait_healthy(server_url)
-            print(f"Server healthy (pid={proc.pid}).", flush=True)
+            _wait_healthy(server_url, timeout_s=60.0 if agent else 20.0)
+            print(f"Server healthy (pid={remote_pid if agent else proc.pid}"
+                  f"{' on ' + agent.host if agent else ''}).", flush=True)
             if netem:
                 proxy = subprocess.Popen(
                     [PYTHON_BIN, "-m", "bench.netem_proxy", "--listen-port", str(port + 1000),
@@ -179,8 +228,11 @@ def run_full_sweep(
                         f"| requests={n_requests}",
                         flush=True,
                     )
-                    sampler = ResourceSampler(pid=proc.pid, interval_s=0.25)
-                    sampler.start()
+                    if agent:
+                        agent.sampler_start()
+                    else:
+                        sampler = ResourceSampler(pid=proc.pid, interval_s=0.25)
+                        sampler.start()
                     t0 = time.perf_counter()
                     rows = asyncio.run(
                         run_sweep_cell(
@@ -190,7 +242,8 @@ def run_full_sweep(
                         )
                     )
                     wall_s = time.perf_counter() - t0
-                    resource_summary = sampler.summary()  # server-process CPU%/RSS during this cell
+                    # server-process CPU%/RSS during this cell
+                    resource_summary = agent.sampler_summary() if agent else sampler.summary()
                     for r in rows:
                         r["network_profile"] = network_profile
                     write_csv(rows, out_path)
@@ -208,7 +261,7 @@ def run_full_sweep(
                         "concurrency": concurrency,
                         "repetition": repetition,
                         "requests": n_requests,
-                        **HOST_INFO,
+                        **host_info,
                         "wall_seconds": wall_s,
                         "throughput_rps": len(rows) / wall_s if wall_s > 0 else None,
                         "n_errors": n_errors,
@@ -227,7 +280,10 @@ def run_full_sweep(
             if proxy is not None:
                 _stop_server(proxy)
             print(f"Stopping server: {config_key}", flush=True)
-            _stop_server(proc)
+            if agent:
+                agent.stop()
+            else:
+                _stop_server(proc)
             time.sleep(1.0)
 
     if all_cell_summaries:
@@ -272,6 +328,9 @@ def main():
     parser.add_argument("--auth-handshake", action="store_true",
                         help="Servers sign each handshake transcript with an identity key and clients verify it "
                              "under the pinned key (crypto/handshake_auth.py)")
+    parser.add_argument("--remote-agent", default=None,
+                        help="URL of bench.server_agent on a separate server host (two-host run); "
+                             "the shared secret comes from PQ_SHIELD_AGENT_TOKEN")
     args = parser.parse_args()
 
     configs = [c.strip() for c in args.configs.split(",") if c.strip()]
@@ -290,6 +349,7 @@ def main():
         network_profile=args.network_profile,
         requests_per_handshake=args.requests_per_handshake,
         auth_handshake=args.auth_handshake,
+        remote_agent=args.remote_agent,
     )
 
     os.makedirs(os.path.dirname(args.summary_out), exist_ok=True)

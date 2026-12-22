@@ -53,13 +53,14 @@ if cards:
     ui.kpi_cards(cards)
 
 # ---------------------------------------------------------------- configurations
-ui.section("Seven configurations",
+ui.section("Configurations",
            "Same inference service, same AES-256-GCM session layer; only the key exchange and the signature "
-           "differ. Control-2RT makes the same two HTTP requests as a protected transaction with no cryptography, "
-           "so protocol overhead and cryptographic overhead can be separated.")
-ui.config_cards(["classical", "classical_ecdhe", "hybrid", "hybrid_kex", "full_pqc", "hybrid_kex_pq"])
-st.caption("A: legacy worst case (RSA key generated per handshake) · A′: the realistic classical baseline · "
-           "C′: added in revision and absent from the payload, network and session-reuse sweeps.")
+           "differ. Click <b>Details</b> on any card for its construction, security properties, measured results, "
+           "and code.")
+from webapp import config_info
+
+config_info.card_grid(["classical", "classical_ecdhe", "hybrid", "hybrid_kex",
+                       "full_pqc", "hybrid_kex_pq", "control", "control_2rt"])
 
 # ---------------------------------------------------------------- where to go
 ui.section("Explore")

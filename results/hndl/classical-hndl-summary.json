@@ -2,10 +2,10 @@
   "config": "classical",
   "n_requests": 1000,
   "n_ok": 1000,
-  "total_bytes_stored": 433169,
-  "bytes_per_request_mean": 433.169,
+  "total_bytes_stored": 433117,
+  "bytes_per_request_mean": 433.117,
   "kex_bytes_per_request": 256,
   "signature_bytes_per_request": 71,
   "kex_decryptable_under_future_crqc": true,
-  "projected_bytes_per_1000_requests": 433169.0
+  "projected_bytes_per_1000_requests": 433117.0
 }

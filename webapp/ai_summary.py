@@ -109,10 +109,15 @@ def _call_claude(system_prompt: str, context: dict, context_label: str) -> str:
 
     client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY from the environment
 
-    response = client.messages.create(
+    # fallbacks="default": if a safety classifier declines (the threat and
+    # attack data can look like security content), the API re-runs the
+    # request on Anthropic's recommended fallback model inside the same call.
+    response = client.beta.messages.create(
         model=MODEL,
         max_tokens=4000,
         output_config={"effort": "high"},
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",
         system=system_prompt,
         messages=[{
             "role": "user",
@@ -120,6 +125,9 @@ def _call_claude(system_prompt: str, context: dict, context_label: str) -> str:
         }],
     )
 
+    if response.stop_reason == "refusal":
+        category = response.stop_details.category if response.stop_details else None
+        raise RuntimeError(f"Claude declined this request (category: {category or 'unspecified'}).")
     return next((b.text for b in response.content if b.type == "text"), "")
 
 
@@ -282,3 +290,40 @@ def generate_chart_explanation(chart_title: str, chart_data: dict, caveats: list
     scoped to plainly describing what's plotted, nothing more."""
     context = {"chart_title": chart_title, "chart_data": chart_data}
     return _call_claude(SYSTEM_PROMPT_CHART, context, "chart")
+
+
+# ---------------------------------------------------------------------------
+# Key findings page: per-tab "Explain with AI" button
+# ---------------------------------------------------------------------------
+
+SYSTEM_PROMPT_FINDING = (
+    "You are explaining ONE tab of the Key findings page of PQ-Shield, a measurement study of what "
+    "migrating a protected AI inference API to NIST post-quantum cryptography costs and buys. The reader "
+    "is technical but not a cryptographer -- for example, a project panel watching a live demo.\n\n"
+    "Configurations: Control (no crypto, one request); Control-2RT (no crypto, the same two HTTP requests "
+    "as a protected transaction, so protected minus Control-2RT is the cryptographic overhead); "
+    "Classical-RSA (RSA-2048 key generated per handshake + ECDSA P-256, a legacy worst case); "
+    "Classical-ECDHE (X25519 + ECDSA, the realistic classical baseline); Hybrid (ML-KEM-768 + ECDSA); "
+    "Hybrid-KEX (X25519MLKEM768 + ECDSA); Full PQC (ML-KEM-768 + ML-DSA-65); Hybrid-KEX-PQ "
+    "(X25519MLKEM768 + ML-DSA-65). Every configuration shares AES-256-GCM. Streamed LLM responses are "
+    "signed per chunk, or hash-chained with a checkpoint signature every k chunks (k=inf: one signature "
+    "at the end). It is an application-layer emulation on one machine, not a TLS implementation.\n\n"
+    "You are given tab_title, tab_data (the numbers this tab currently shows, including the reader's "
+    "current control settings) and on_screen_caveats (notes printed on the tab).\n\n"
+    "Write under 220 words, in Markdown:\n"
+    "1. One sentence: what this tab measures.\n"
+    "2. 'How to read it' -- two or three bullets on what the controls, axes, cards or cells mean.\n"
+    "3. 'What the results show' -- the main finding with its key numbers, as two to four bullets.\n"
+    "4. 'Caveat' -- one sentence, taken from on_screen_caveats when one applies.\n\n"
+    "Use only numbers present in tab_data and never invent a trend, a cause or a comparison it does not "
+    "support. When the reader's settings differ from the paper's defaults, describe what their settings "
+    "show. If tab_data is empty, say so plainly."
+)
+
+
+def generate_finding_explanation(tab_title: str, tab_data: dict, caveats: list[str] | None = None) -> str:
+    """tab_data is the small set of numbers one Key findings tab already
+    shows -- KPI values, plotted points, table rows, current widget state --
+    never the underlying run data."""
+    context = {"tab_title": tab_title, "tab_data": tab_data, "on_screen_caveats": caveats or []}
+    return _call_claude(SYSTEM_PROMPT_FINDING, context, "Key findings tab")

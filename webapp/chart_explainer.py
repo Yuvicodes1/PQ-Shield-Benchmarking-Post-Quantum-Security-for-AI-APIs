@@ -109,3 +109,36 @@ def render_explain_button(
 
     if state_key in st.session_state:
         st.info(st.session_state[state_key])
+
+
+def render_findings_button(tab_key: str, tab_title: str, tab_data: dict, caveats: list[str] | None = None) -> None:
+    """Tab-level "Explain with AI" button for the Key findings page:
+    same caching as render_explain_button (one explanation per unique
+    tab_key + data, kept across reruns), but a longer, structured
+    explanation that also covers the tab's on-screen caveats."""
+    if not ai_summary.api_key_present():
+        st.caption("Set `ANTHROPIC_API_KEY` in `.env` (repo root) to enable Explain with AI.")
+        return
+
+    tab_data = _json_safe(tab_data)
+    caveats = _json_safe(caveats or [])
+
+    payload = json.dumps({"data": tab_data, "caveats": caveats}, sort_keys=True, default=str)
+    state_key = f"{_STATE_PREFIX}finding:{tab_key}:{hashlib.sha256(payload.encode()).hexdigest()[:12]}"
+
+    has_cached = state_key in st.session_state
+    clicked = st.button("Regenerate explanation" if has_cached else "Explain with AI",
+                        key=f"{state_key}:button",
+                        icon=":material/refresh:" if has_cached else ":material/auto_awesome:")
+
+    if clicked:
+        with st.spinner("Reading the results…"):
+            try:
+                st.session_state[state_key] = ai_summary.generate_finding_explanation(tab_title, tab_data, caveats)
+            except Exception as exc:
+                st.warning(f"Explanation failed: {exc}")
+                return
+
+    if state_key in st.session_state:
+        with st.container(border=True):
+            st.markdown(st.session_state[state_key])

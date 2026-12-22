@@ -54,12 +54,18 @@ from threats.streaming_mitm_experiment import CONFIG_TO_CRYPTO_NAME, DEFAULT_PRO
 STATIC = ["drop", "reorder", "duplicate", "replay", "truncate", "session_replay"]
 ADAPTIVE = ["checkpoint_strip", "checkpoint_strip_v2client", "checkpoint_move",
             "drop_before_ckpt", "drop_after_ckpt", "reorder_across"]
-# (strategy, checkpoint interval) cells per configuration
-CELLS = [("per_chunk", None), ("hash_chain", None), ("hash_chain", 2), ("hash_chain", 5), ("hash_chain", 10)]
+# (strategy, checkpoint interval, merge_final) cells per configuration. The
+# merged cells fold the terminal record into the last chunk; aead_seq is the
+# signature-free authenticated-channel baseline (crypto/streaming.py).
+CELLS = [("per_chunk", None, False), ("hash_chain", None, False), ("hash_chain", 2, False),
+         ("hash_chain", 5, False), ("hash_chain", 10, False),
+         ("per_chunk", None, True), ("hash_chain", None, True), ("hash_chain", 5, True),
+         ("aead_seq", None, False)]
 
 
 def _ckpt_positions(chunks: list[dict]) -> list[int]:
-    return [i for i, c in enumerate(chunks) if c.get("signature")]
+    """Checkpoint signatures only -- not a merged terminal record."""
+    return [i for i, c in enumerate(chunks) if c.get("signature") and not c.get("final")]
 
 
 def _mutate(rng: random.Random, cap: dict, donor: dict, attack: str, strategy: str):
@@ -86,7 +92,10 @@ def _mutate(rng: random.Random, cap: dict, donor: dict, attack: str, strategy: s
         chunks[i] = dict(donor["chunks"][i])
         return cap, chunks, final, i
     if attack == "truncate":
-        cut = rng.randrange(1, n + 1)  # n = all chunks delivered, only the terminal record lost
+        # Separate terminal record: cut == n delivers every chunk and loses only
+        # that record. Merged: the last chunk IS the terminal record, so cut < n.
+        merged = bool(chunks[-1].get("final"))
+        cut = rng.randrange(1, n if merged else n + 1)
         return cap, chunks[:cut], None, cut
     if attack == "session_replay":
         return cap, list(donor["chunks"]), donor["final"], 0
@@ -95,7 +104,9 @@ def _mutate(rng: random.Random, cap: dict, donor: dict, attack: str, strategy: s
     if strategy != "hash_chain" or not ck:
         return None
     if attack in ("checkpoint_strip", "checkpoint_strip_v2client"):
-        stripped = [dict(c, signature=None, signature_bytes=0) if c.get("signature") else c for c in chunks]
+        # checkpoints only; a merged terminal record stays (removing it is truncation)
+        stripped = [dict(c, signature=None, signature_bytes=0) if c.get("signature") and not c.get("final") else c
+                    for c in chunks]
         return cap, stripped, final, ck[0]
     j = rng.choice(ck)
     if attack == "checkpoint_move":
@@ -120,12 +131,14 @@ def _mutate(rng: random.Random, cap: dict, donor: dict, attack: str, strategy: s
     raise ValueError(attack)
 
 
-def run_cell(pool: list[dict], cfg: str, strategy: str, k: int | None, trials: int, seed: int) -> list[dict]:
+def run_cell(pool: list[dict], cfg: str, strategy: str, k: int | None, trials: int, seed: int,
+             merge_final: bool = False) -> list[dict]:
     rng = random.Random(seed)
     out = []
     # False-rejection baseline: every genuine stream must verify.
     false_rej = sum(replay_through_client(c, c["chunks"], c["final"], strategy, k) is not None for c in pool)
-    out.append({"config": cfg, "strategy": strategy, "checkpoint_interval": k, "attack": "benign",
+    out.append({"config": cfg, "strategy": strategy, "checkpoint_interval": k, "merge_final": merge_final,
+                "attack": "benign",
                 "n": len(pool), "detected": false_rej, "detected_ci95": clopper_pearson(false_rej, len(pool)),
                 "mid_stream": None, "exposure_chunks_mean": None, "exposure_chunks_max": None,
                 "unverified_at_detection_mean": None, "unverified_at_detection_max": None,
@@ -155,7 +168,8 @@ def run_cell(pool: list[dict], cfg: str, strategy: str, k: int | None, trials: i
             elif attack == "checkpoint_strip_v2client":
                 # accepted -- the cost is that nothing was covered until the end
                 unverified.append(len(mutated))
-        out.append({"config": cfg, "strategy": strategy, "checkpoint_interval": k, "attack": attack,
+        out.append({"config": cfg, "strategy": strategy, "checkpoint_interval": k, "merge_final": merge_final,
+                    "attack": attack,
                     "n": n, "detected": det, "detected_ci95": clopper_pearson(det, n) if n else None,
                     "mid_stream": mid,
                     "exposure_chunks_mean": sum(exposures) / len(exposures) if exposures else None,
@@ -167,12 +181,12 @@ def run_cell(pool: list[dict], cfg: str, strategy: str, k: int | None, trials: i
 
 
 async def _collect_pool(base_url: str, crypto: str, strategy: str, k: int | None, size: int,
-                        max_tokens: int, chunk_size_tokens: int) -> list[dict]:
+                        max_tokens: int, chunk_size_tokens: int, merge_final: bool = False) -> list[dict]:
     pool = []
     async with httpx.AsyncClient(timeout=120.0) as client:
         for _ in range(size):
             pool.append(await _collect_stream(client, base_url, crypto, strategy, DEFAULT_PROMPT,
-                                              max_tokens, chunk_size_tokens, k))
+                                              max_tokens, chunk_size_tokens, k, merge_final))
     return pool
 
 
@@ -195,13 +209,13 @@ def main() -> None:
         proc = _start_server(key, args.port, os.path.join(args.log_dir, f"campaign-server-{key}.log"))
         try:
             _wait_healthy(base_url, timeout_s=120.0)
-            for si, (strategy, k) in enumerate(CELLS):
+            for si, (strategy, k, mf) in enumerate(CELLS):
                 t0 = time.perf_counter()
                 pool = asyncio.run(_collect_pool(base_url, crypto, strategy, k, args.pool,
-                                                 args.max_tokens, args.chunk_size_tokens))
-                cell = run_cell(pool, crypto, strategy, k, args.trials, args.seed + 100 * ci + si)
+                                                 args.max_tokens, args.chunk_size_tokens, mf))
+                cell = run_cell(pool, crypto, strategy, k, args.trials, args.seed + 100 * ci + si, merge_final=mf)
                 rows += cell
-                print(f"[{key} {strategy} k={k}] pool {len(pool)} in {time.perf_counter() - t0:.0f}s", flush=True)
+                print(f"[{key} {strategy} k={k} merge={int(mf)}] pool {len(pool)} in {time.perf_counter() - t0:.0f}s", flush=True)
                 for r in cell:
                     print(f"    {r['attack']:<26} {r['detected']:>4}/{r['n']:<4} mid={r['mid_stream']} "
                           f"exposure_mean={r['exposure_chunks_mean']} unverified_mean={r['unverified_at_detection_mean']}", flush=True)

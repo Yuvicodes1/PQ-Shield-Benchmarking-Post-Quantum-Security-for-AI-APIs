@@ -1,0 +1,40 @@
+\begin{table}[t]
+\centering
+\caption{Server-process resource use, sampled every 0.25\,s during each cell and averaged over repetitions; RSS is mean resident memory (macOS, Apple M3, 8 logical CPUs; 100\% = one core).}
+\label{tab:resources}
+\setlength{\tabcolsep}{2.5pt}
+\footnotesize
+\begin{tabular}{@{}rlrrrr@{}}
+\toprule
+Conc. & Config. & CPU mean & CPU max & RSS & Req/s \\
+ & & (\%) & (\%) & (MB) & \\
+\midrule
+10 & Control & 92 & 127 & 228 & 104.0 \\
+ & Control-2RT & 93 & 127 & 226 & 104.8 \\
+ & Classical-RSA & 480 & 629 & 235 & 49.5 \\
+ & Classical-ECDHE & 95 & 127 & 233 & 99.7 \\
+ & Hybrid & 96 & 127 & 236 & 102.0 \\
+ & Hybrid-KEX & 96 & 126 & 234 & 99.8 \\
+ & Full PQC & 95 & 128 & 234 & 102.7 \\
+ & Hybrid-KEX-PQ & 96 & 128 & 236 & 99.0 \\
+\addlinespace
+100 & Control & 123 & 128 & 237 & 106.1 \\
+ & Control-2RT & 89 & 129 & 233 & 76.8 \\
+ & Classical-RSA & 367 & 791 & 229 & 35.7 \\
+ & Classical-ECDHE & 75 & 129 & 240 & 62.1 \\
+ & Hybrid & 67 & 134 & 225 & 56.3 \\
+ & Hybrid-KEX & 68 & 132 & 241 & 56.6 \\
+ & Full PQC & 75 & 130 & 243 & 62.4 \\
+ & Hybrid-KEX-PQ & 63 & 133 & 245 & 51.2 \\
+\addlinespace
+1,000 & Control & 122 & 141 & 266 & 102.1 \\
+ & Control-2RT & 47 & 136 & 252 & 39.5 \\
+ & Classical-RSA & 363 & 796 & 251 & 30.4 \\
+ & Classical-ECDHE & 60 & 140 & 241 & 46.9 \\
+ & Hybrid & 59 & 138 & 252 & 46.8 \\
+ & Hybrid-KEX & 59 & 140 & 255 & 46.5 \\
+ & Full PQC & 59 & 141 & 242 & 47.3 \\
+ & Hybrid-KEX-PQ & 61 & 138 & 263 & 47.6 \\
+\bottomrule
+\end{tabular}
+\end{table}

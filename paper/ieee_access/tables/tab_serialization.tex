@@ -1,0 +1,27 @@
+\begin{table*}[t]
+\centering
+\caption{Serialization of every signed message and of the AEAD associated data. $\parallel$: concatenation; $\langle x\rangle$: 4-byte big-endian unsigned integer; labels are 3 ASCII bytes. Chunks are numbered $i=0,\dots,n-1$, and $n$ is the number of chunks. $\mathit{hid}$ is the handshake identifier (a UUIDv4 string, UTF-8), $\text{nonce}_i$ the 12-byte AES-GCM nonce, and $\text{ct}_i$ the ciphertext with its 16-byte tag. Signatures are over ciphertexts, so a client can verify a record before decrypting it.}
+\label{tab:serialization}
+\setlength{\tabcolsep}{4pt}
+\footnotesize
+\begin{tabular}{@{}lL{8.1cm}L{6.2cm}@{}}
+\toprule
+Message & Bytes & Sent \\
+\midrule
+Session context & $\mathit{ctx}=\text{SHA-256}(\texttt{"PQ-Shield-stream-v2"}\parallel\texttt{0x00}\parallel\mathit{hid})$ (32\,B) & never; both sides derive it \\
+Handshake transcript & $\text{SHA-256}(\texttt{"PQ-Shield-handshake-v1"}\parallel\texttt{0x00}\parallel\ell(\mathit{hid})\parallel\ell(\mathit{alg}_{\mathrm{kex}})\parallel\ell(\mathit{alg}_{\mathrm{sig}})\parallel\ell(\mathit{pk}_{\mathrm{kex}})\parallel\ell(\mathit{pk}_{\mathrm{sig}}))$, $\ell(x)=\langle|x|\rangle\parallel x$ & signed by the identity key (authenticated variant) \\
+\midrule
+\texttt{BUF} & $\texttt{BUF}\parallel\mathit{ctx}\parallel\text{nonce}\parallel\text{ct}$ & buffer-and-sign, once \\
+\texttt{CHK} & $\texttt{CHK}\parallel\mathit{ctx}\parallel\langle i\rangle\parallel\text{nonce}_i\parallel\text{ct}_i$ & per-chunk, chunk $i$ \\
+\texttt{CHL} & $\texttt{CHL}\parallel\mathit{ctx}\parallel\langle n-1\rangle\parallel\text{nonce}_{n-1}\parallel\text{ct}_{n-1}$ & per-chunk, merged: last chunk \\
+\texttt{END} & $\texttt{END}\parallel\mathit{ctx}\parallel\langle n\rangle$ & per-chunk: separate terminal record \\
+\midrule
+Chain state & $h_{-1}=\text{SHA-256}(\texttt{GEN}\parallel\mathit{ctx})$; $h_i=\text{SHA-256}(h_{i-1}\parallel\langle i\rangle\parallel\text{nonce}_i\parallel\text{ct}_i)$ & never; the client recomputes it \\
+\texttt{CKP} & $\texttt{CKP}\parallel\mathit{ctx}\parallel\langle i\rangle\parallel h_i$ & on chunk $i$ when $k$ divides $i+1$ (not on the last chunk if merged) \\
+\texttt{FIN} & $\texttt{FIN}\parallel\mathit{ctx}\parallel\langle n\rangle\parallel h_{n-1}$ & separate terminal record, or on chunk $n-1$ if merged \\
+\midrule
+AEAD data, chunk & $\texttt{SEQ}\parallel\mathit{ctx}\parallel\langle i\rangle$ ($\texttt{SQL}$ for the last chunk if merged) & AEAD-only baseline: associated data of chunk $i$ \\
+AEAD data, end & $\texttt{SQE}\parallel\mathit{ctx}\parallel\langle n\rangle$, empty plaintext & AEAD-only baseline: separate end record \\
+\bottomrule
+\end{tabular}
+\end{table*}

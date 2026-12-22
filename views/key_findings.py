@@ -3,6 +3,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from webapp import chart_explainer
 from webapp import data_loader as dl
 from webapp import findings as fd
 from webapp import ui
@@ -52,6 +53,7 @@ with t_sched:
     cdf = fd.streaming(manifest.get("checkpoint"))
     fig = go.Figure()
     ks = [1, 2, 5, 10, 20, None]
+    measured = {}
     for sig_bytes, cfg, name in ((3309, "full_pqc", "ML-DSA-65 (model)"), (71, "hybrid", "ECDSA (model)")):
         pts = [fd.signature_bytes(n_tokens, chunk, kk, sig_bytes) for kk in ks]
         fig.add_trace(go.Scatter(x=[p[2] for p in pts], y=[p[1] for p in pts], mode="lines", name=name,
@@ -65,6 +67,9 @@ with t_sched:
                                                           lag=("max_verification_lag_ms", "median"))
             if g.empty:
                 continue
+            measured[ui.SHORT[cfg]] = [{"k": "∞" if kk == 0 else kk, "signature_bytes": r["b"],
+                                        "max_unverified_tokens": r["e"] * cch, "max_verification_lag_ms": round(r["lag"])}
+                                       for kk, r in g.iterrows()]
             fig.add_trace(go.Scatter(
                 x=g["e"] * cch, y=g["b"], mode="markers", name=f"{ui.SHORT[cfg]} (measured, 200 tok)",
                 marker=dict(size=11, color=CONFIG_COLORS[cfg], line=dict(width=1.5, color="white"),
@@ -80,6 +85,20 @@ with t_sched:
     ui.chart(ui.style_fig(fig, 440))
     st.caption("Dotted lines: the analytic model (⌊n/k⌋ + 1 signatures). Markers: measured on Llama-3.2-3B, "
                "200-token responses, 5-token chunks — byte counts match the model exactly in all 18 cells.")
+    sweep = []
+    for kk in ks:
+        n_s, b_pq, e = fd.signature_bytes(n_tokens, chunk, kk, 3309)
+        sweep.append({"k": kk or "∞", "signatures": n_s, "ml_dsa_65_bytes": b_pq,
+                      "ecdsa_bytes": fd.signature_bytes(n_tokens, chunk, kk, 71)[1], "max_unverified_tokens": e})
+    chart_explainer.render_findings_button(
+        "schedule", "Signature schedule",
+        {"reader_setting": {"k": k_choice, "response_tokens": n_tokens, "chunk_tokens": chunk, "signatures": n_m,
+                            "ml_dsa_65_bytes": b_m, "ecdsa_bytes": b_e, "max_unverified_tokens": exp_m},
+         "paper_defaults": {"response_tokens": 200, "chunk_tokens": 5},
+         "analytic_model_by_k": sweep, "measured_on_llama_200_tokens_by_config": measured},
+        caveats=["Dotted lines are the analytic model, floor(n/k) + 1 signatures; markers are measured. Byte counts "
+                 "match the model exactly in all 18 measured cells.",
+                 "Max tokens shown unverified is the worst case before a checkpoint signature covers them."])
 
 # ====================================================================== signing cost
 with t_cost:
@@ -95,8 +114,10 @@ with t_cost:
                   ("llama_spaced", "Every 125 ms, during generation"), ("idle_spaced", "Every 125 ms, idle")]
         op = st.segmented_control("Operation", ["sign", "verify"], default="sign", key="cost_op") or "sign"
         fig = go.Figure()
+        bars, stream_ranges = {}, {}
         for cfg, name in (("hybrid", "ECDSA P-256"), ("full_pqc", "ML-DSA-65")):
             vals = [cc[(cc["phase"] == ph) & (cc["config"] == cfg)][f"{op}_cpu_ms"].median() * 1000 for ph, _ in phases]
+            bars[name] = {label: round(v, 1) for (_, label), v in zip(phases, vals)}
             fig.add_trace(go.Bar(y=[n for _, n in phases], x=vals, name=name, orientation="h",
                                  marker_color=CONFIG_COLORS[cfg], text=[f"{v:,.0f} µs" for v in vals],
                                  textposition="outside", cliponaxis=False))
@@ -117,8 +138,17 @@ with t_cost:
                     [v["config"], v["strategy"], v["max_tokens"], v["checkpoint_interval"].fillna(0)]).median()
                 st.markdown(f"In real streams, **{name}** {op} cost {per.min():,.0f}–{per.max():,.0f} µs per "
                             f"signature across {len(per)} cells — inside the band above.")
+                stream_ranges[name] = {"min_us": round(per.min()), "max_us": round(per.max()), "cells": len(per)}
         st.caption("At most ~23 ms of signing per 200-token stream that takes 5–6 s to generate, so the time is "
                    "small in absolute terms; it is bounded, not predicted, by the microbenchmark.")
+        chart_explainer.render_findings_button(
+            "signing_cost", "Signing cost",
+            {"operation": op, "thread_cpu_us_median_by_condition": bars,
+             "real_stream_cpu_us_per_signature": stream_ranges},
+            caveats=["Between chunks the processor clocks down, so each signature runs on a slow core; CPU time "
+                     "rises with wall time, so this is work, not waiting.",
+                     "At most ~23 ms of signing per 200-token stream that takes 5-6 s to generate; the cost is "
+                     "bounded, not predicted, by the microbenchmark."])
 
 # ====================================================================== stream integrity
 with t_attack:
@@ -129,44 +159,42 @@ with t_attack:
         n_streams = int(camp.attrs.get("pool") or 10) * camp["config"].nunique()
         att = camp[camp["attack"] != "benign"]
         ben = camp[camp["attack"] == "benign"]
-        v2 = att[att["attack"] == "checkpoint_strip_v2client"]
         rest = att[att["attack"] != "checkpoint_strip_v2client"]
         ui.kpi_cards([
             {"label": "Attacked trials detected", "value": f"{int(rest['detected'].sum()):,} / {int(rest['n'].sum()):,}",
              "sub": f"{n_streams} distinct streams per cell → 95% lower bound 94.0% of streams", "color": "#16a085"},
             {"label": "False rejections", "value": f"{int(ben['detected'].sum())} / {int(ben['n'].sum())}",
              "sub": "genuine streams in the campaign (0/750 incl. the sweeps)"},
-            {"label": "Checkpoint stripping vs. old client", "value": f"{int(v2['detected'].sum())} / {int(v2['n'].sum()):,}",
-             "sub": "detected without schedule enforcement — fixed by enforcing the requested k", "color": "#c0392b"},
         ])
         cells = [("per_chunk", 0, "Per-chunk"), ("hash_chain", 0, "Chain k=∞"), ("hash_chain", 10, "k=10"),
                  ("hash_chain", 5, "k=5"), ("hash_chain", 2, "k=2")]
         names = {"drop": "Drop a chunk", "reorder": "Reorder two chunks", "duplicate": "Duplicate a chunk",
                  "replay": "Replay a foreign chunk", "session_replay": "Replay a whole session",
-                 "truncate": "Truncate", "checkpoint_strip": "Strip checkpoints",
-                 "checkpoint_strip_v2client": "Strip checkpoints (old client)", "checkpoint_move": "Move a checkpoint",
-                 "drop_before_ckpt": "Drop before checkpoint", "drop_after_ckpt": "Drop after checkpoint",
-                 "reorder_across": "Reorder across checkpoint"}
+                 "truncate": "Truncate"}
         metric = st.segmented_control(
             "Show", ["Unverified chunks shown at rejection", "Caught before the stream ended (%)", "Detected (%)"],
             default="Unverified chunks shown at rejection", key="camp_metric") or "Unverified chunks shown at rejection"
-        z, txt = [], []
+        z, txt, matrix = [], [], {}
         for a in names:
             row, trow = [], []
-            for s, k, _ in cells:
+            for s, k, cname in cells:
                 g = camp[(camp["strategy"] == s) & (camp["k"] == k) & (camp["attack"] == a)]
                 if g.empty or g["n"].sum() == 0:
                     row.append(None); trow.append("")
                     continue
                 n = g["n"].sum()
+                cell = {"unverified_chunks_at_rejection": (g["unverified_at_detection_mean"] * g["n"]).sum() / n,
+                        "caught_mid_stream_pct": 100 * g["mid_stream"].sum() / n,
+                        "detected_pct": 100 * g["detected"].sum() / n}
+                matrix.setdefault(names[a], {})[cname] = {key: round(val, 2) for key, val in cell.items()}
                 if metric.startswith("Unverified"):
-                    v = (g["unverified_at_detection_mean"] * g["n"]).sum() / n
+                    v = cell["unverified_chunks_at_rejection"]
                     trow.append(f"{v:.1f}")
                 elif metric.startswith("Caught"):
-                    v = 100 * g["mid_stream"].sum() / n
+                    v = cell["caught_mid_stream_pct"]
                     trow.append(f"{v:.0f}%")
                 else:
-                    v = 100 * g["detected"].sum() / n
+                    v = cell["detected_pct"]
                     trow.append(f"{v:.0f}%")
                 row.append(v)
             z.append(row); txt.append(trow)
@@ -175,11 +203,24 @@ with t_attack:
                                    texttemplate="%{text}", colorscale=scale, showscale=False, xgap=3, ygap=3,
                                    hovertemplate="%{y} · %{x}<br>%{text}<extra></extra>"))
         fig.update_yaxes(autorange="reversed")
-        ui.chart(ui.style_fig(fig, 470, legend=None))
+        ui.chart(ui.style_fig(fig, 320, legend=None))
         st.caption(f"Pooled over {camp['config'].nunique()} configurations, {camp.attrs.get('trials')} trials per "
                    f"configuration and cell on {camp.attrs.get('max_tokens')}-token Llama streams. Detection is not "
                    "prevention: without checkpoints, reordering or truncation is caught only after the text was "
                    "shown. Results were identical across configurations.")
+        chart_explainer.render_findings_button(
+            "stream_integrity", "Stream integrity",
+            {"attacked_trials": {"detected": int(rest["detected"].sum()), "total": int(rest["n"].sum())},
+             "distinct_streams_per_cell": n_streams, "stream_level_95pct_lower_bound": "94.0% of streams",
+             "false_rejections": {"rejected": int(ben["detected"].sum()), "genuine_streams": int(ben["n"].sum())},
+             "trials_per_config_and_cell": camp.attrs.get("trials"),
+             "configurations_pooled": int(camp["config"].nunique()), "stream_tokens": camp.attrs.get("max_tokens"),
+             "attack_by_schedule": matrix},
+            caveats=["Detection is not prevention: without checkpoints, reordering or truncation is caught only "
+                     "after the text was shown.",
+                     "Trials reuse a pool of distinct streams, so the honest bound is stream-level (94.0%), not "
+                     "trial-level.",
+                     "Results were identical across configurations."])
 
 # ====================================================================== handshake auth
 with t_auth:
@@ -187,6 +228,7 @@ with t_auth:
                 "nothing against an active attacker who swaps in their own keys, unless the client can check whose "
                 "keys it received.")
     ks = dl.load_key_substitution()
+    sub_tables, auth_cost_rows = {}, []
     if not ks:
         ui.empty_state("No key-substitution results yet.", "Run `python -m threats.key_substitution`.")
     else:
@@ -211,6 +253,7 @@ with t_auth:
                                      "Read": int(g["attacker_read_request"].sum()),
                                      "Forged": int(g["forged_response_accepted"].sum()),
                                      "Stopped at": ", ".join(rej) or "—"})
+                    sub_tables[title] = rows
                     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch",
                                  column_config={
                                      "Read": st.column_config.NumberColumn(help="Attacker decrypted the request"),
@@ -238,6 +281,21 @@ with t_auth:
             fig.update_xaxes(title="Added end-to-end latency (ms)")
             fig.update_yaxes(autorange="reversed")
             ui.chart(ui.style_fig(fig, 320, legend=None))
+            auth_cost_rows = [{"configuration": ui.SHORT[r["config"]], "added_ms": round(r["diff_ms"], 2),
+                               "ci95_ms": [round(r["lo"], 2), round(r["hi"], 2)],
+                               "client_verify_us": round(r["verify_us"]), "extra_bytes": int(r["extra_bytes"])}
+                              for _, r in ac.iterrows()]
+    if sub_tables:
+        chart_explainer.render_findings_button(
+            "handshake_auth", "Handshake authentication",
+            {"key_substitution_by_handshake": sub_tables, "trials_per_row": int(kdf.groupby(["mode", "variant"])["n_valid"].sum().max()),
+             "configurations": int(kdf["config"].nunique()),
+             "column_meaning": {"Read": "attacker decrypted the request",
+                                "Forged": "client accepted an attacker-chosen prediction"},
+             "authentication_cost_at_10_connections": auth_cost_rows},
+            caveats=["Post-quantum key exchange protects recorded traffic; it does nothing against an active "
+                     "attacker who swaps in their own keys unless the client can check whose keys it received.",
+                     "Results were identical for post-quantum and classical configurations."])
 
 # ====================================================================== key establishment
 with t_kex:
@@ -305,6 +363,19 @@ with t_kex:
                 st.markdown("**Failed requests** — all connection resets (no timeouts, no HTTP errors); counting "
                             "them at the 30 s timeout changes no comparison.")
                 st.dataframe(piv, hide_index=True, width="stretch")
+        chart_explainer.render_findings_button(
+            "key_establishment", "Key establishment",
+            {"crypto_overhead_vs_control_2rt_at_10_connections": [
+                {"configuration": ui.SHORT[r["config"]], "added_ms": round(r["diff_ms"], 1),
+                 "ci95_ms": [round(r["ci95_lo"], 1), round(r["ci95_hi"], 1)]} for _, r in c10_all.iterrows()],
+             "equivalence_to_x25519_within_5pct_at_10_connections": rows,
+             "latency_median_ms_by_concurrency": {
+                 ui.SHORT[c]: dict(zip(s["concurrency"].astype(int), s["median"].round()))
+                 for c, s in stats.groupby("config")}},
+            caveats=["Classical-RSA generates a fresh RSA-2048 key pair per handshake, so it sits off the scale.",
+                     "At 100 and 1,000 connections client and server share one CPU: the protected configurations "
+                     "even come out faster than the no-crypto Control-2RT at 1,000, so the matched-protocol "
+                     "subtraction no longer isolates cryptography. No verdicts are drawn there."])
 
 # ====================================================================== decide
 with t_decide:
@@ -361,3 +432,16 @@ with t_decide:
         st.caption("Whatever you pick, authenticate the handshake: without it any configuration falls to key "
                    "substitution. Only Classical-RSA is dominated outright; among the rest, more security costs "
                    "bytes, not latency. Hybrid-KEX-PQ is the least-measured configuration.")
+        chart_explainer.render_findings_button(
+            "decide", "Decide",
+            {"required_properties": {"kex_resists_quantum": need_kexq, "kex_survives_ml_kem_break": need_kexh,
+                                     "signatures_resist_quantum": need_sigq},
+             "workload": workload,
+             "recommendation": None if best.empty else best.iloc[0]["Configuration"],
+             "table": table.to_dict("records"),
+             "dominated_means": "another configuration is at least as good on every property and cost, and "
+                                "strictly better on one"},
+            caveats=["No weights and no composite score; latency is compared at 10 connections only.",
+                     "Whatever you pick, authenticate the handshake: without it any configuration falls to key "
+                     "substitution.",
+                     "Hybrid-KEX-PQ is the least-measured configuration."])

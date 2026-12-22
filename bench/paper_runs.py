@@ -30,6 +30,19 @@ Second review round (each supersedes the step noted, or adds a new result):
  20. authenticated-handshake cost         c=10, each protected config with and without handshake auth, interleaved
  21. single-transaction + streaming HNDL  for Hybrid-KEX-PQ (steps 5 and 7 for the added config)
 
+Third review round (client now records both release policies, time to first
+verified token, and wire bytes; samplers no longer accumulate):
+ 22. streaming strategies v3 (Llama)      6 configs x {buffer, per-chunk, hash-chain, aead_seq} x {50,200} x 10 reps
+ 23. checkpoint frontier v3 (Llama)       3 configs, k in {1,2,5,10,20,inf} x terminal separate/merged, + per-chunk
+                                          merged, aead_seq, 5 reps
+ 24. streaming over emulated links        3 configs x 5 schedules x 4 paths x 5 reps (Llama), and the same on the
+                                          mobile/WAN paths with a 150 tok/s synthetic generator (hosted-model speed)
+ 25. chunk-size / length sensitivity      2 configs x 3 schedules x chunk {1,5,10,20} x {50,200,500} tok x 3 reps
+ 26. stream attack campaign v3 (Llama)    step 18 plus merged-terminal and aead_seq cells -> campaign_v3.json
+ 27. concurrency, all 8 in one run        step 2 with every configuration in one run (supersedes 2, 12, 13, 15)
+ 28. payload, network, session reuse      steps 3, 4, 11 with Hybrid-KEX-PQ added (all 8 configs in one run)
+ 29. concurrency, two hosts               step 27 with the servers on a second machine (--remote-agent)
+
 Nothing else should run on the machine meanwhile -- every step measures time.
 Existing threat/validation result files are copied to
 results/archive/pre_rerun_<timestamp>/ before being overwritten.
@@ -60,7 +73,15 @@ PROTECTED = ["classical", "classical-ecdhe", "hybrid", "hybrid-kex", "full-pqc"]
 PROTECTED_V2 = PROTECTED + ["hybrid-kex-pq"]
 CRYPTO = {"classical": "classical", "classical-ecdhe": "classical_ecdhe", "hybrid": "hybrid",
           "hybrid-kex": "hybrid_kex", "full-pqc": "full_pqc", "hybrid-kex-pq": "hybrid_kex_pq"}
+ALL_CONFIGS_V3 = ALL_CONFIGS + ["hybrid-kex-pq"]
 CHECKPOINT_KS = [None, 1, 2, 5, 10, 20]
+# A prompt that reliably runs to 500 tokens (step 25), so length is controlled by max_tokens, not by EOS.
+LONG_PROMPT = (
+    "Write a detailed technical report, with numbered sections and several paragraphs each, on migrating "
+    "a production machine-learning inference API to post-quantum cryptography: threat model, key exchange, "
+    "signatures, streaming responses, performance testing, rollout, monitoring, and incident response."
+)
+REMOTE_AGENT: str | None = None  # set from --remote-agent
 PROFILES = ["tabular_small", "image_cnn", "embedding", "llm_completion"]
 NETWORKS = ["localhost", "metro", "wan", "mobile"]
 PORT = 8000
@@ -229,9 +250,9 @@ def step_control_2rt(m: dict) -> None:
                                           repetitions=5, requests_per_concurrency=10, min_requests=50)
 
 
-def capture_environment() -> dict:
+def capture_environment(filename: str = "environment.json") -> dict:
     """Versions and hashes needed to reproduce the run, written to
-    paper/environment.json (committed with the paper)."""
+    paper/<filename> (committed with the paper)."""
     import hashlib
     import importlib.metadata as md
     import platform
@@ -281,8 +302,12 @@ def capture_environment() -> dict:
         "llama_model_sha256": sha256(model_path),
         "classifier_model_sha256": sha256(os.path.join(REPO_ROOT, "model", "artifacts", "model.pkl")),
         "power": sh(["pmset", "-g", "batt"]),
+        # Listen-queue limit: at 1,000 connections macOS 27 refuses connections
+        # once the queue (default 128) overflows, where 26.6 dropped the SYN
+        # and the client retried; the round-3 concurrency run raises it to 1024.
+        "somaxconn": sh(["sysctl", "-n", "kern.ipc.somaxconn"]),
     }
-    out = os.path.join(REPO_ROOT, "paper", "environment.json")
+    out = os.path.join(REPO_ROOT, "paper", filename)
     with open(out, "w") as f:
         json.dump(env, f, indent=2)
     return env
@@ -356,6 +381,108 @@ def step_auth_cost(m: dict) -> None:
             _save_manifest(m)
 
 
+def _stream_sweep(**kw) -> str:
+    from bench.streaming_runner import run_sweep
+    kw.setdefault("output_dir", os.path.join(RESULTS, "streaming"))
+    kw.setdefault("log_dir", os.path.join(RESULTS, "server_logs"))
+    kw.setdefault("warmup_transactions", 1)
+    kw.setdefault("chunk_size_values", [5])
+    rows = run_sweep(port=PORT, **kw)
+    return rows[0]["run_id"]
+
+
+def step_streaming_v3(m: dict) -> None:
+    os.environ.update(_llama_env())
+    m["streaming_v3"] = _stream_sweep(configs=PROTECTED_V2,
+                                      strategies=["buffer_and_sign", "per_chunk", "hash_chain", "aead_seq"],
+                                      max_tokens_values=[50, 200], repetitions=10, shuffle_seed=5)
+
+
+def step_checkpoint_v3(m: dict) -> None:
+    os.environ.update(_llama_env())
+    schedules = ([("hash_chain", k, mf) for k in CHECKPOINT_KS for mf in (False, True)]
+                 + [("per_chunk", None, False), ("per_chunk", None, True), ("aead_seq", None, False)])
+    m["checkpoint_v3"] = _stream_sweep(configs=["hybrid", "full-pqc", "hybrid-kex-pq"], strategies=[],
+                                       schedules=schedules, max_tokens_values=[200], repetitions=5,
+                                       shuffle_seed=6)
+
+
+STREAM_NET_SCHEDULES = [("buffer_and_sign", None, False), ("per_chunk", None, False), ("hash_chain", 5, False),
+                        ("hash_chain", None, False), ("aead_seq", None, False)]
+
+
+def step_streaming_network(m: dict) -> None:
+    m["streaming_network"] = []
+    os.environ.update(_llama_env())
+    for net in NETWORKS:
+        m["streaming_network"].append({"backend": "llama_cpp", "network": net, "run_id": _stream_sweep(
+            configs=["hybrid", "full-pqc", "hybrid-kex-pq"], strategies=[], schedules=STREAM_NET_SCHEDULES,
+            max_tokens_values=[200], repetitions=5, shuffle_seed=7, network_profile=net)})
+        _save_manifest(m)
+    # A fast generator, as from a hosted model: signature bytes compete with
+    # tokens for the link instead of hiding behind slow generation.
+    saved = {k: os.environ.get(k) for k in ("PQ_SHIELD_STREAMING_BACKEND", "PQ_SHIELD_SYNTHETIC_TOKENS_PER_SEC")}
+    os.environ.update({"PQ_SHIELD_STREAMING_BACKEND": "synthetic", "PQ_SHIELD_SYNTHETIC_TOKENS_PER_SEC": "150"})
+    try:
+        for net in ["localhost", "wan", "mobile"]:
+            m["streaming_network"].append({"backend": "synthetic-150tps", "network": net, "run_id": _stream_sweep(
+                configs=["hybrid", "full-pqc", "hybrid-kex-pq"], strategies=[], schedules=STREAM_NET_SCHEDULES,
+                max_tokens_values=[200], repetitions=5, shuffle_seed=8, network_profile=net)})
+            _save_manifest(m)
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def step_chunk_sensitivity(m: dict) -> None:
+    os.environ.update(_llama_env())
+    m["chunk_sensitivity"] = _stream_sweep(
+        configs=["hybrid", "full-pqc"], strategies=[],
+        schedules=[("per_chunk", None, False), ("hash_chain", 5, False), ("hash_chain", None, False)],
+        max_tokens_values=[50, 200, 500], chunk_size_values=[1, 5, 10, 20], repetitions=3, shuffle_seed=9,
+        prompt=LONG_PROMPT)
+
+
+def step_attack_campaign_v3(m: dict) -> None:
+    _run([PYTHON_BIN, "-m", "threats.streaming_attack_campaign", "--configs", ",".join(PROTECTED_V2),
+          "--trials", "500", "--pool", "10", "--max-tokens", "100", "--port", str(PORT),
+          "--output", os.path.join(RESULTS, "streaming", "mitm", "campaign_v3.json")], env=_llama_env())
+    m["attack_campaign_v3"] = "results/streaming/mitm/campaign_v3.json"
+
+
+def step_concurrency_v3(m: dict) -> None:
+    m["concurrency_v3"] = _sweep(configs=ALL_CONFIGS_V3, concurrency_levels=[10, 100, 1000], repetitions=5,
+                                 requests_per_concurrency=10, min_requests=50)
+
+
+def step_secondary_sweeps_v3(m: dict) -> None:
+    m["payload_v3"], m["network_v3"], m["amortization_v3"] = [], [], []
+    for prof in PROFILES:
+        m["payload_v3"].append(_sweep(configs=ALL_CONFIGS_V3, concurrency_levels=[10], repetitions=5,
+                                      requests_per_concurrency=10, min_requests=100, payload_profile=prof))
+        _save_manifest(m)
+    for net in NETWORKS:
+        m["network_v3"].append(_sweep(configs=ALL_CONFIGS_V3, concurrency_levels=[10], repetitions=5,
+                                      requests_per_concurrency=10, min_requests=100, network_profile=net))
+        _save_manifest(m)
+    for n in [1, 10, 100]:
+        m["amortization_v3"].append(_sweep(configs=ALL_CONFIGS_V3, concurrency_levels=[10], repetitions=5,
+                                           requests_per_concurrency=100, min_requests=1000,
+                                           requests_per_handshake=n))
+        _save_manifest(m)
+
+
+def step_concurrency_two_host(m: dict) -> None:
+    if not REMOTE_AGENT:
+        raise RuntimeError("step 29 needs --remote-agent http://<server-host>:7999 (see bench/server_agent.py)")
+    m["concurrency_two_host"] = _sweep(configs=ALL_CONFIGS_V3, concurrency_levels=[10, 100, 1000],
+                                       repetitions=5, requests_per_concurrency=10, min_requests=50,
+                                       remote_agent=REMOTE_AGENT)
+
+
 def step_hndl_hkpq(m: dict) -> None:
     step_threats(m, configs=["hybrid-kex-pq"])
     step_streaming_hndl(m, configs=["hybrid-kex-pq"])
@@ -383,6 +510,14 @@ STEPS = {
     19: ("key substitution (full MITM)", step_key_substitution),
     20: ("authenticated-handshake cost", step_auth_cost),
     21: ("HNDL for Hybrid-KEX-PQ", step_hndl_hkpq),
+    22: ("streaming strategies v3 (Llama)", step_streaming_v3),
+    23: ("checkpoint frontier v3 (Llama)", step_checkpoint_v3),
+    24: ("streaming over emulated links", step_streaming_network),
+    25: ("chunk-size / length sensitivity (Llama)", step_chunk_sensitivity),
+    26: ("stream attack campaign v3 (Llama)", step_attack_campaign_v3),
+    27: ("concurrency, all 8 configurations in one run", step_concurrency_v3),
+    28: ("payload, network, session reuse with Hybrid-KEX-PQ", step_secondary_sweeps_v3),
+    29: ("concurrency, two hosts", step_concurrency_two_host),
 }
 
 
@@ -390,7 +525,11 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Run every PQ-Shield experiment the paper reports")
     ap.add_argument("--steps", default=",".join(str(k) for k in STEPS), help="Comma-separated step numbers")
     ap.add_argument("--no-figures", action="store_true", help="Skip regenerating paper figures at the end")
+    ap.add_argument("--remote-agent", default=None,
+                    help="bench.server_agent URL on the server host, for step 29 (token: PQ_SHIELD_AGENT_TOKEN)")
     args = ap.parse_args()
+    global REMOTE_AGENT
+    REMOTE_AGENT = args.remote_agent
     steps = [int(s) for s in args.steps.split(",") if s.strip()]
 
     # .env carries PQ_SHIELD_OQS_LIB and the Llama model path; servers inherit os.environ.
@@ -400,7 +539,12 @@ def main() -> None:
 
     m = _load_manifest()
     m.setdefault("started", time.strftime("%Y-%m-%dT%H:%M:%S"))
-    m["environment"] = capture_environment()
+    # Third-round steps record their own environment instead of overwriting
+    # the one the submitted results were measured in.
+    if min(steps) >= 22:
+        m["environment_round3"] = capture_environment("environment_round3.json")
+    else:
+        m["environment"] = capture_environment()
     if any(s in steps for s in (1, 5, 7, 8, 10, 18, 19, 21)):
         m["archive"] = _archive()
         _log(f"Archived existing threat/validation results to {m['archive']}")
@@ -429,6 +573,9 @@ def main() -> None:
     _log(f"All done. Failed steps: {failed or 'none'}. Manifest: {MANIFEST}")
     if not args.no_figures:
         _run([PYTHON_BIN, "-m", "analysis.paper_figures"])
+        _run([PYTHON_BIN, "-m", "analysis.signature_schemes"])
+        if any(s in steps for s in (22, 23, 24, 25, 26)):
+            _run([PYTHON_BIN, "-m", "analysis.revision3"])
     sys.exit(1 if failed else 0)
 
 

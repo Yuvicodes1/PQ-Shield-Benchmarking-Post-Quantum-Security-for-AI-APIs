@@ -48,6 +48,8 @@ from bench.orchestrator import REPO_ROOT, SERVER_MODULES, _start_server, _stop_s
 from crypto.aead import aead_encrypt
 from crypto.registry import get_client_crypto
 from crypto.streaming import (
+    verify_aead_seq_chunk,
+    verify_aead_seq_final,
     HashChainClientState,
     verify_hash_chain_chunk,
     verify_hash_chain_final,
@@ -71,7 +73,7 @@ ATTACKS = ["drop", "reorder", "duplicate", "replay", "truncate"]
 
 async def _collect_stream(client: httpx.AsyncClient, base_url: str, config_name: str, strategy: str,
                           prompt: str, max_tokens: int, chunk_size_tokens: int,
-                          checkpoint_interval: int | None) -> dict:
+                          checkpoint_interval: int | None, merge_final: bool = False) -> dict:
     """One real protected streaming response, captured whole (as an on-path
     attacker would see it) together with the client's session material."""
     client_crypto = get_client_crypto(config_name)
@@ -81,6 +83,8 @@ async def _collect_stream(client: httpx.AsyncClient, base_url: str, config_name:
                     "chunk_size_tokens": chunk_size_tokens, "max_tokens": max_tokens}
     if checkpoint_interval is not None:
         request_body["checkpoint_interval"] = checkpoint_interval
+    if merge_final:
+        request_body["merge_final"] = True
     req_aead = aead_encrypt(est.session_key, json.dumps(request_body).encode())
     payload = {"handshake_id": handshake_json["handshake_id"], "kex_blob": _b64e(est.kex_blob),
                "nonce": _b64e(req_aead.nonce), "ciphertext": _b64e(req_aead.ciphertext)}
@@ -96,7 +100,7 @@ async def _collect_stream(client: httpx.AsyncClient, base_url: str, config_name:
             kind = data.get("kind")
             if kind == "chunk":
                 chunks.append(data)
-            elif kind in ("final_buffered", "final_chain", "final_per_chunk"):
+            elif kind in ("final_buffered", "final_chain", "final_per_chunk", "final_aead"):
                 final_event = data
             # else: the trailing "event: done" data line -- not a signed record.
     return {"handshake_id": handshake_json["handshake_id"], "session_key": est.session_key,
@@ -146,15 +150,33 @@ def replay_through_client(cap: dict, mutated: list[dict], final: dict | None, st
     def done(pos, covered):
         return (pos, covered) if details else pos
 
-    if strategy == "per_chunk":
+    # Merged terminal record (merge_final): the last chunk carries it. Any
+    # record after it, or a stream without it, is rejected.
+    if strategy in ("per_chunk", "aead_seq"):
         expected_index = 0
         for pos, data in enumerate(mutated):
+            is_final = bool(data.get("final"))
             chunk = {"index": data["index"], "nonce": _b64d(data["nonce"]),
-                     "ciphertext": _b64d(data["ciphertext"]), "signature": _b64d(data["signature"])}
-            r = verify_per_chunk(chunk, expected_index, key, pk, cc, hid)
+                     "ciphertext": _b64d(data["ciphertext"]), "final": is_final}
+            if strategy == "per_chunk":
+                chunk["signature"] = _b64d(data["signature"])
+                r = verify_per_chunk(chunk, expected_index, key, pk, cc, hid)
+                ok_chunk = r["in_order"] and r["signature_valid"] and bool(r["aead_ok"])
+            else:
+                r = verify_aead_seq_chunk(chunk, expected_index, key, hid)
+                ok_chunk = r["in_order"] and bool(r["aead_ok"])
             expected_index += 1
-            if not r["in_order"] or not r["signature_valid"] or not bool(r["aead_ok"]):
+            if not ok_chunk:
                 return done(pos, pos)
+            if is_final:
+                if pos != len(mutated) - 1:
+                    return done(pos + 1, pos + 1)  # records after the terminal one
+                return done(None if data.get("n_chunks") == expected_index else len(mutated), len(mutated))
+        if strategy == "aead_seq":
+            ok = final is not None and verify_aead_seq_final(
+                {"n_chunks": final["n_chunks"], "nonce": _b64d(final["nonce"]),
+                 "ciphertext": _b64d(final["ciphertext"])}, expected_index, key, hid)["stream_fully_verified"]
+            return done(None if ok else len(mutated), len(mutated))
         ok = final is not None and verify_per_chunk_final(
             {"n_chunks": final["n_chunks"], "signature": _b64d(final["signature"])},
             expected_index, pk, cc, hid)["stream_fully_verified"]
@@ -166,8 +188,15 @@ def replay_through_client(cap: dict, mutated: list[dict], final: dict | None, st
         for pos, data in enumerate(mutated):
             chunk = {"index": data["index"], "nonce": _b64d(data["nonce"]),
                      "ciphertext": _b64d(data["ciphertext"]), "chain_hash": _b64d(data["chain_hash"]),
-                     "signature": _b64d(data["signature"]) if data.get("signature") else None}
+                     "signature": _b64d(data["signature"]) if data.get("signature") else None,
+                     "final": bool(data.get("final")), "n_chunks": data.get("n_chunks")}
             r = verify_hash_chain_chunk(chunk, chain_state, key, pk, cc)
+            if r["final"]:
+                if not (bool(r["aead_ok"]) and r["final_valid"]):
+                    return done(pos, covered)
+                if pos != len(mutated) - 1:
+                    return done(pos + 1, pos + 1)
+                return done(None, len(mutated))
             if (not bool(r["aead_ok"]) or r["checkpoint_missing"]
                     or (r["checkpoint"] and not r["checkpoint_valid"])):
                 return done(pos, covered)

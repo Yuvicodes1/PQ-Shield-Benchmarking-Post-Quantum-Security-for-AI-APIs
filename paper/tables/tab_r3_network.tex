@@ -1,0 +1,129 @@
+\begin{table*}[t]
+\centering
+\caption{Signature schedules over emulated links (byte-level proxy; a lower bound, Section~V-H): median wire bytes per 200-token response, time to first token and to first verified token, and time until the whole response is verified. $\Delta$: verified completion minus the AEAD-only baseline on the same path and configuration. Llama: $\approx$35--40 tokens/s; synthetic: 150 tokens/s, standing in for a hosted model, where signature bytes compete with tokens for the link.}
+\label{tab:r3_network}
+\setlength{\tabcolsep}{3pt}
+\footnotesize
+\begin{tabular}{@{}lllrrrrr@{}}
+\toprule
+Generator / config. & Schedule & Path & Wire B & TTFT & TTFVT & Verified (ms) & $\Delta$ (ms) \\
+\midrule
+\multicolumn{8}{@{}l}{\emph{Llama, Full PQC}} \\
+ & AEAD only (no signatures) & localhost & 15,499 & 151 & 151 & 6,166 & -- \\
+ & AEAD only (no signatures) & metro & 15,498 & 155 & 155 & 6,226 & -- \\
+ & AEAD only (no signatures) & wan & 15,499 & 205 & 205 & 6,170 & -- \\
+ & AEAD only (no signatures) & mobile & 15,499 & 253 & 253 & 7,190 & -- \\
+ & Buffer-and-sign & localhost & 12,580 & 6,235 & 6,235 & nan & -- \\
+ & Buffer-and-sign & metro & 12,579 & 6,318 & 6,318 & nan & -- \\
+ & Buffer-and-sign & wan & 12,578 & 6,165 & 6,166 & nan & -- \\
+ & Buffer-and-sign & mobile & 12,579 & 7,288 & 7,289 & nan & -- \\
+ & Chain $k{=}5$ & localhost & 58,035 & 150 & 771 & 6,198 & +32 \\
+ & Chain $k{=}5$ & metro & 58,023 & 166 & 794 & 6,251 & +25 \\
+ & Chain $k{=}5$ & wan & 58,020 & 204 & 772 & 6,225 & +55 \\
+ & Chain $k{=}5$ & mobile & 58,019 & 255 & 909 & 7,073 & -117 \\
+ & Chain $k{=}\infty$ & localhost & 22,387 & 154 & 6,310 & 6,310 & +144 \\
+ & Chain $k{=}\infty$ & metro & 22,386 & 164 & 6,399 & 6,399 & +173 \\
+ & Chain $k{=}\infty$ & wan & 22,384 & 204 & 6,286 & 6,286 & +116 \\
+ & Chain $k{=}\infty$ & mobile & 22,386 & 255 & 7,386 & 7,386 & +196 \\
+ & Per-chunk & localhost & 197,718 & 155 & 155 & 6,292 & +126 \\
+ & Per-chunk & metro & 197,683 & 164 & 164 & 6,357 & +131 \\
+ & Per-chunk & wan & 197,643 & 209 & 210 & 6,219 & +49 \\
+ & Per-chunk & mobile & 197,641 & 262 & 262 & 7,281 & +91 \\
+\addlinespace
+\multicolumn{8}{@{}l}{\emph{Llama, Hybrid}} \\
+ & AEAD only (no signatures) & localhost & 13,033 & 149 & 149 & 6,152 & -- \\
+ & AEAD only (no signatures) & metro & 13,033 & 163 & 163 & 6,183 & -- \\
+ & AEAD only (no signatures) & wan & 13,033 & 206 & 206 & 6,212 & -- \\
+ & AEAD only (no signatures) & mobile & 13,032 & 253 & 253 & 7,120 & -- \\
+ & Buffer-and-sign & localhost & 5,800 & 6,245 & 6,245 & nan & -- \\
+ & Buffer-and-sign & metro & 5,801 & 6,197 & 6,198 & nan & -- \\
+ & Buffer-and-sign & wan & 5,800 & 6,349 & 6,349 & nan & -- \\
+ & Buffer-and-sign & mobile & 5,800 & 6,975 & 6,976 & nan & -- \\
+ & Chain $k{=}5$ & localhost & 16,701 & 154 & 772 & 6,280 & +128 \\
+ & Chain $k{=}5$ & metro & 16,706 & 168 & 783 & 6,291 & +108 \\
+ & Chain $k{=}5$ & wan & 16,689 & 202 & 809 & 6,367 & +155 \\
+ & Chain $k{=}5$ & mobile & 16,697 & 253 & 847 & 7,715 & +595 \\
+ & Chain $k{=}\infty$ & localhost & 15,691 & 158 & 6,383 & 6,383 & +231 \\
+ & Chain $k{=}\infty$ & metro & 15,694 & 166 & 6,324 & 6,324 & +142 \\
+ & Chain $k{=}\infty$ & wan & 15,692 & 209 & 6,309 & 6,309 & +97 \\
+ & Chain $k{=}\infty$ & mobile & 15,690 & 257 & 7,349 & 7,349 & +229 \\
+ & Per-chunk & localhost & 18,161 & 161 & 161 & 6,352 & +200 \\
+ & Per-chunk & metro & 18,169 & 170 & 170 & 6,343 & +161 \\
+ & Per-chunk & wan & 18,101 & 211 & 212 & 6,431 & +219 \\
+ & Per-chunk & mobile & 18,137 & 256 & 256 & 7,581 & +461 \\
+\addlinespace
+\multicolumn{8}{@{}l}{\emph{Llama, Hybrid-KEX-PQ}} \\
+ & AEAD only (no signatures) & localhost & 15,594 & 156 & 156 & 6,184 & -- \\
+ & AEAD only (no signatures) & metro & 15,595 & 159 & 159 & 6,185 & -- \\
+ & AEAD only (no signatures) & wan & 15,594 & 209 & 209 & 7,059 & -- \\
+ & AEAD only (no signatures) & mobile & 15,594 & 251 & 251 & 6,805 & -- \\
+ & Buffer-and-sign & localhost & 12,674 & 6,341 & 6,341 & nan & -- \\
+ & Buffer-and-sign & metro & 12,675 & 6,278 & 6,278 & nan & -- \\
+ & Buffer-and-sign & wan & 12,674 & 6,284 & 6,285 & nan & -- \\
+ & Buffer-and-sign & mobile & 12,674 & 6,984 & 6,985 & nan & -- \\
+ & Chain $k{=}5$ & localhost & 58,059 & 157 & 829 & 6,399 & +215 \\
+ & Chain $k{=}5$ & metro & 58,057 & 168 & 785 & 6,386 & +202 \\
+ & Chain $k{=}5$ & wan & 58,060 & 205 & 790 & 6,371 & -688 \\
+ & Chain $k{=}5$ & mobile & 58,063 & 253 & 907 & 7,071 & +266 \\
+ & Chain $k{=}\infty$ & localhost & 22,572 & 154 & 6,318 & 6,318 & +134 \\
+ & Chain $k{=}\infty$ & metro & 22,571 & 164 & 6,367 & 6,367 & +182 \\
+ & Chain $k{=}\infty$ & wan & 22,569 & 207 & 6,341 & 6,341 & -718 \\
+ & Chain $k{=}\infty$ & mobile & 22,571 & 255 & 7,120 & 7,120 & +315 \\
+ & Per-chunk & localhost & 197,715 & 141 & 142 & 6,230 & +46 \\
+ & Per-chunk & metro & 197,792 & 163 & 163 & 6,206 & +21 \\
+ & Per-chunk & wan & 197,730 & 205 & 205 & 6,860 & -199 \\
+ & Per-chunk & mobile & 197,726 & 260 & 260 & 6,883 & +78 \\
+\addlinespace
+\multicolumn{8}{@{}l}{\emph{Synthetic 150 tok/s, Full PQC}} \\
+ & AEAD only (no signatures) & localhost & 16,463 & 53 & 53 & 2,006 & -- \\
+ & AEAD only (no signatures) & wan & 16,464 & 108 & 109 & 2,003 & -- \\
+ & AEAD only (no signatures) & mobile & 16,462 & 158 & 158 & 2,029 & -- \\
+ & Buffer-and-sign & localhost & 13,544 & 1,977 & 1,977 & nan & -- \\
+ & Buffer-and-sign & wan & 13,542 & 2,015 & 2,016 & nan & -- \\
+ & Buffer-and-sign & mobile & 13,543 & 2,056 & 2,056 & nan & -- \\
+ & Chain $k{=}5$ & localhost & 58,984 & 52 & 250 & 1,948 & -58 \\
+ & Chain $k{=}5$ & wan & 58,984 & 107 & 307 & 2,007 & +4 \\
+ & Chain $k{=}5$ & mobile & 58,987 & 159 & 366 & 2,081 & +52 \\
+ & Chain $k{=}\infty$ & localhost & 23,407 & 54 & 1,966 & 1,966 & -40 \\
+ & Chain $k{=}\infty$ & wan & 23,408 & 111 & 2,022 & 2,022 & +19 \\
+ & Chain $k{=}\infty$ & mobile & 23,408 & 155 & 2,015 & 2,015 & -14 \\
+ & Per-chunk & localhost & 198,596 & 52 & 52 & 1,987 & -19 \\
+ & Per-chunk & wan & 198,582 & 108 & 109 & 2,046 & +43 \\
+ & Per-chunk & mobile & 198,590 & 166 & 166 & 1,997 & -32 \\
+\addlinespace
+\multicolumn{8}{@{}l}{\emph{Synthetic 150 tok/s, Hybrid}} \\
+ & AEAD only (no signatures) & localhost & 13,998 & 51 & 51 & 1,911 & -- \\
+ & AEAD only (no signatures) & wan & 13,998 & 111 & 111 & 1,994 & -- \\
+ & AEAD only (no signatures) & mobile & 13,996 & 160 & 161 & 2,059 & -- \\
+ & Buffer-and-sign & localhost & 6,760 & 1,909 & 1,909 & nan & -- \\
+ & Buffer-and-sign & wan & 6,761 & 2,024 & 2,025 & nan & -- \\
+ & Buffer-and-sign & mobile & 6,761 & 2,054 & 2,055 & nan & -- \\
+ & Chain $k{=}5$ & localhost & 17,664 & 50 & 245 & 1,924 & +13 \\
+ & Chain $k{=}5$ & wan & 17,663 & 109 & 306 & 2,014 & +19 \\
+ & Chain $k{=}5$ & mobile & 17,660 & 159 & 356 & 2,068 & +9 \\
+ & Chain $k{=}\infty$ & localhost & 16,625 & 50 & 1,924 & 1,924 & +13 \\
+ & Chain $k{=}\infty$ & wan & 16,624 & 108 & 1,995 & 1,995 & +0 \\
+ & Chain $k{=}\infty$ & mobile & 16,624 & 160 & 2,078 & 2,078 & +19 \\
+ & Per-chunk & localhost & 19,107 & 51 & 51 & 1,938 & +27 \\
+ & Per-chunk & wan & 19,120 & 111 & 112 & 2,013 & +19 \\
+ & Per-chunk & mobile & 19,116 & 161 & 162 & 2,080 & +22 \\
+\addlinespace
+\multicolumn{8}{@{}l}{\emph{Synthetic 150 tok/s, Hybrid-KEX-PQ}} \\
+ & AEAD only (no signatures) & localhost & 16,559 & 51 & 51 & 1,968 & -- \\
+ & AEAD only (no signatures) & wan & 16,559 & 111 & 111 & 2,019 & -- \\
+ & AEAD only (no signatures) & mobile & 16,559 & 160 & 160 & 2,033 & -- \\
+ & Buffer-and-sign & localhost & 13,639 & 1,935 & 1,936 & nan & -- \\
+ & Buffer-and-sign & wan & 13,639 & 2,005 & 2,005 & nan & -- \\
+ & Buffer-and-sign & mobile & 13,639 & 2,031 & 2,032 & nan & -- \\
+ & Chain $k{=}5$ & localhost & 59,081 & 52 & 252 & 1,978 & +10 \\
+ & Chain $k{=}5$ & wan & 59,081 & 109 & 306 & 2,011 & -7 \\
+ & Chain $k{=}5$ & mobile & 59,080 & 160 & 362 & 2,072 & +40 \\
+ & Chain $k{=}\infty$ & localhost & 23,503 & 52 & 1,962 & 1,962 & -6 \\
+ & Chain $k{=}\infty$ & wan & 23,503 & 111 & 1,984 & 1,984 & -35 \\
+ & Chain $k{=}\infty$ & mobile & 23,502 & 160 & 2,043 & 2,043 & +10 \\
+ & Per-chunk & localhost & 198,679 & 54 & 54 & 1,998 & +30 \\
+ & Per-chunk & wan & 198,688 & 112 & 112 & 2,038 & +19 \\
+ & Per-chunk & mobile & 198,685 & 166 & 166 & 2,050 & +17 \\
+\bottomrule
+\end{tabular}
+\end{table*}

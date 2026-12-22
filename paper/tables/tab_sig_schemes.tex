@@ -1,0 +1,25 @@
+\begin{table*}[t]
+\centering
+\caption{Signature bytes for a 200-token stream (40 five-token chunks) under other standardized signature schemes, from the analytic model $\lceil n/k\rceil\,|\sigma|$ (terminal record merged into the last chunk) or $(\lfloor n/k\rfloor+1)\,|\sigma|$ (separate terminal record), which matched every measured cell exactly (Sections~VI-B and VII). Exposure depends only on $k$, not on the scheme. ``Wire'': per-chunk signatures as base64 inside SSE events, as PQ-Shield sends them. Handshake authentication: one transcript signature under a pinned key, against an estimated two-certificate chain (leaf and intermediate, each with a public key, its issuer's signature, and $\approx$300\,B of other fields) plus the transcript signature.}
+\label{tab:sig_schemes}
+\setlength{\tabcolsep}{3pt}
+\footnotesize
+\begin{tabular}{@{}lcrrrrrrrrrr@{}}
+\toprule
+ & & & & \multicolumn{6}{c}{Signature bytes per 200-token stream} & \multicolumn{2}{c}{Handshake auth.\ (B)} \\
+\cmidrule(lr){5-10}\cmidrule(l){11-12}
+Scheme & Cat. & $|pk|$ & $|\sigma|$ & $k{=}1$ & $k{=}1$ merged & wire $k{=}1$ & $k{=}5$ & $k{=}5$ merged & $k{=}\infty$ & pinned & chain \\
+\midrule
+ECDSA P-256 & -- & 64 & 71 & 2,911 & 2,840 & 3,936 & 639 & 568 & 71 & 71 & 941 \\
+Ed25519 & -- & 32 & 64 & 2,624 & 2,560 & 3,608 & 576 & 512 & 64 & 64 & 856 \\
+ML-DSA-44 & 2 & 1,312 & 2,420 & 99,220 & 96,800 & 132,348 & 21,780 & 19,360 & 2,420 & 2,420 & 10,484 \\
+ML-DSA-65 & 3 & 1,952 & 3,309 & 135,669 & 132,360 & 180,892 & 29,781 & 26,472 & 3,309 & 3,309 & 14,431 \\
+ML-DSA-87 & 5 & 2,592 & 4,627 & 189,707 & 185,080 & 253,052 & 41,643 & 37,016 & 4,627 & 4,627 & 19,665 \\
+FN-DSA-512 & 1 & 897 & 666 & 27,306 & 26,640 & 36,408 & 5,994 & 5,328 & 666 & 666 & 4,392 \\
+FN-DSA-1024 & 5 & 1,793 & 1,280 & 52,480 & 51,200 & 70,028 & 11,520 & 10,240 & 1,280 & 1,280 & 8,026 \\
+SLH-DSA-SHA2-128s & 1 & 32 & 7,856 & 322,096 & 314,240 & 429,516 & 70,704 & 62,848 & 7,856 & 7,856 & 24,232 \\
+SLH-DSA-SHA2-128f & 1 & 32 & 17,088 & 700,608 & 683,520 & 934,144 & 153,792 & 136,704 & 17,088 & 17,088 & 51,928 \\
+SLH-DSA-SHA2-192s & 3 & 48 & 16,224 & 665,184 & 648,960 & 886,912 & 146,016 & 129,792 & 16,224 & 16,224 & 49,368 \\
+\bottomrule
+\end{tabular}
+\end{table*}
